@@ -1,43 +1,58 @@
-import { documentLocale, message, ui } from '../i18n/ui';
-import { loadCarbonResult } from '../lib/carbon';
+import { documentLocale, ui } from '../i18n/ui';
+import { localizeCarbonBadge } from '../lib/carbon';
 
 const badge = document.querySelector<HTMLElement>('[data-carbon-badge]');
-const value = badge?.querySelector<HTMLElement>('[data-carbon-value]');
-const caption = badge?.querySelector<HTMLElement>('[data-carbon-caption]');
 const pageUrl = badge?.dataset.pageUrl;
 
-// Only measure the deployed page: localhost and preview hosts are not public results.
-if (badge && value && caption && pageUrl && window.location.origin === new URL(pageUrl).origin) {
+// Keep local previews out of the official measurement service.
+if (badge && pageUrl && window.location.origin === new URL(pageUrl).origin) {
   const locale = documentLocale();
   const t = ui[locale];
-  async function measure() {
-    if (!badge || !value || !caption || !pageUrl) return;
-    value.textContent = t.carbonLoading;
+  function loadBadge() {
+    if (!badge) return;
+    const placeholder = badge.querySelector<HTMLElement>('[data-carbon-value]');
+    if (placeholder) placeholder.textContent = t.carbonLoading;
     badge.setAttribute('aria-busy', 'true');
-    try {
-      let storage: Storage | null = null;
-      try { storage = window.localStorage; } catch { /* Measurement also works without storage. */ }
-      const result = await loadCarbonResult(pageUrl, storage);
-      const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const grams = result.grams > 0 && result.grams < 0.01 ? `<${number.format(0.01)}` : number.format(result.grams);
-      value.textContent = `${grams} g CO₂ ${t.carbonPerView}`;
-      caption.textContent = message(locale, 'carbonCleaner', { percent: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(result.cleaner) });
-    } catch {
-      value.textContent = t.carbonUnavailable;
-      caption.textContent = t.carbonError;
-    } finally {
+    const observer = new MutationObserver(() => {
+      const value = badge.querySelector<HTMLElement>('#wcb_g');
+      const caption = badge.querySelector<HTMLElement>('#wcb_2');
+      const link = badge.querySelector<HTMLAnchorElement>('#wcb_a');
+      if (!value || !caption || !link) return;
+      link.rel = 'noopener noreferrer';
+      link.lang = 'en';
+      link.setAttribute('aria-describedby', 'wcb_2');
+      const text = localizeCarbonBadge(value.textContent ?? '', caption.textContent?.trim() ?? '', locale);
+      if (!text) return;
+      if (value.textContent !== text.value) value.textContent = text.value;
+      if (caption.textContent !== text.caption) caption.textContent = text.caption;
+      link.setAttribute('aria-label', `${text.value} Website Carbon`);
+      if (text.busy) badge.setAttribute('aria-busy', 'true');
+      else badge.removeAttribute('aria-busy');
+    });
+    observer.observe(badge, { childList: true, subtree: true, characterData: true });
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/website-carbon-badges@1.1.3/b.min.js';
+    script.defer = true;
+    script.addEventListener('error', () => {
+      const value = badge.querySelector<HTMLElement>('[data-carbon-value]');
+      const caption = badge.querySelector<HTMLElement>('[data-carbon-caption]');
+      if (value) value.textContent = t.carbonUnavailable;
+      if (caption) caption.textContent = t.carbonError;
       badge.removeAttribute('aria-busy');
-    }
+      observer.disconnect();
+    }, { once: true });
+    document.body.append(script);
   }
 
   if ('IntersectionObserver' in window) {
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
-      void measure();
+      loadBadge();
     }, { rootMargin: '200px' });
     observer.observe(badge);
   } else {
-    void measure();
+    loadBadge();
   }
 }

@@ -134,7 +134,7 @@ TypeScript 固定在 Astro 检查工具支持的主版本；依赖的准确版�
 `src/styles/global.css` 内的语义颜色变量控制首页、归档、阅读页的统一配色。
 本地字体为 Manrope / Space Grotesk；中文使用系统字体。
 
-所有页面的页脚在桌面端采用双栏：左侧为 GitHub / 邮箱及版权，右侧为 Website Carbon 胶囊及居中说明；手机端改为上下排列，支持浅深色和中英文。组件位于 `src/components/CarbonBadge.astro`，通过官方徽章接口测量当前公开页面；成功结果在浏览器缓存 24 小时，接近页脚时才发起请求。
+所有页面的页脚在桌面端采用双栏：左侧为 GitHub / 邮箱及版权，右侧为 Website Carbon 胶囊及居中说明；手机端改为上下排列，支持浅深色和中英文。组件位于 `src/components/CarbonBadge.astro`，在接近页脚时加载官方 `website-carbon-badges@1.1.3/b.min.js`，由它负责测量当前页面和浏览器缓存；CSS 覆盖官方默认外观，现有脚本只适配中英文文案。官方缓存超过 24 小时后在后台刷新。
 本地预览显示“待测量”，部署到 `astro.config.mjs` 配置的 `site` 域名后自动测量。官方服务不可用时显示“暂不可用”，不会显示示例数字；构建和部署不依赖测量服务在线。
 
 - 外观初次跟随系统，可通过顶部按钮切换浅色、深色；手动选择保存到 localStorage。

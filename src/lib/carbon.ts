@@ -1,50 +1,24 @@
-export interface CarbonResult {
-  grams: number;
-  cleaner: number;
-}
+import { message, ui, type Locale } from '../i18n/ui.ts';
 
-type CarbonStorage = Pick<Storage, 'getItem' | 'setItem'>;
-const CACHE_DURATION = 24 * 60 * 60 * 1000;
+/** Translate the official script's rendered text; requests and caching belong to that script. */
+export function localizeCarbonBadge(value: string, caption: string, locale: Locale) {
+  const t = ui[locale];
+  const unavailable = { value: t.carbonUnavailable, caption: t.carbonError, busy: false };
+  if (value === 'No Result') return unavailable;
+  if (value === 'Measuring CO2…') return { value: t.carbonLoading, caption: t.carbonEstimate, busy: true };
+  if (!value.endsWith('g of CO2/view')) return null;
 
-/** Badge response contract: https://unpkg.com/website-carbon-badges@1.1.3/b.min.js */
-export function parseCarbonResult(value: unknown): CarbonResult | null {
-  if (!value || typeof value !== 'object') return null;
-  const { c, p } = value as Record<string, unknown>;
-  const numeric = (input: unknown) => typeof input === 'number'
-    || (typeof input === 'string' && input.trim() !== '');
-  if (!numeric(c) || !numeric(p)) return null;
-  const grams = Number(c);
-  const cleaner = Number(p);
-  return Number.isFinite(grams) && grams >= 0 && Number.isFinite(cleaner) && cleaner >= 0 && cleaner <= 100
-    ? { grams, cleaner } : null;
-}
+  const amount = value.slice(0, -'g of CO2/view'.length).trim();
+  const grams = amount ? Number(amount) : NaN;
+  // The official renderer appends its comparison to the current loading caption.
+  const comparison = /Cleaner than ([\d.]+)% of pages tested$/.exec(caption);
+  const percent = comparison ? Number(comparison[1]) : NaN;
+  if (!Number.isFinite(grams) || grams < 0 || !Number.isFinite(percent) || percent < 0 || percent > 100) return unavailable;
 
-export async function loadCarbonResult(
-  pageUrl: string,
-  storage: CarbonStorage | null,
-  request: typeof fetch = fetch,
-  now = Date.now(),
-): Promise<CarbonResult> {
-  const page = new URL(pageUrl);
-  page.search = '';
-  page.hash = '';
-  const key = `fine-carbon-v1:${page.href}`;
-  try {
-    const cached = JSON.parse(storage?.getItem(key) ?? 'null');
-    const result = parseCarbonResult(cached);
-    if (result && typeof cached.t === 'number' && now >= cached.t && now - cached.t < CACHE_DURATION) return result;
-  } catch { /* Missing, blocked or corrupt storage must not prevent measurement. */ }
-
-  const response = await request(`https://api.websitecarbon.com/b?url=${encodeURIComponent(page.href)}`, {
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!response.ok) throw new Error(`Website Carbon returned ${response.status}`);
-  const result = parseCarbonResult(await response.json());
-  if (!result) throw new Error('Website Carbon returned an invalid result');
-  try {
-    storage?.setItem(key, JSON.stringify({ c: result.grams, p: result.cleaner, t: now }));
-  } catch { /* A valid result remains usable when browser storage is unavailable. */ }
-  return result;
+  const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return {
+    value: `${grams > 0 && grams < 0.01 ? `<${number.format(0.01)}` : number.format(grams)} g CO₂ ${t.carbonPerView}`,
+    caption: message(locale, 'carbonCleaner', { percent: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(percent) }),
+    busy: false,
+  };
 }

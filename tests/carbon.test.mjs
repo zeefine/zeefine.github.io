@@ -1,62 +1,46 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadCarbonResult, parseCarbonResult } from '../src/lib/carbon.ts';
+import { localizeCarbonBadge } from '../src/lib/carbon.ts';
 
-const page = 'https://zeefine.github.io/blog/hello-world/';
-const now = 1_800_000_000_000;
-const storage = () => {
-  const values = new Map();
-  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
-};
-
-test('carbon results accept the official numeric/string response, including zero', () => {
-  assert.deepEqual(parseCarbonResult({ c: '0.12', p: 87 }), { grams: 0.12, cleaner: 87 });
-  assert.deepEqual(parseCarbonResult({ c: 0, p: '0' }), { grams: 0, cleaner: 0 });
+test('official results retain the existing Chinese and English presentation', () => {
+  assert.deepEqual(localizeCarbonBadge('0.12g of CO2/view', 'Cleaner than 87% of pages tested', 'zh'), {
+    value: '0.12 g CO₂ / 次', caption: '比 87% 的已测试页面更清洁', busy: false,
+  });
+  assert.deepEqual(localizeCarbonBadge('0.12g of CO2/view', 'Cleaner than 87% of pages tested', 'en'), {
+    value: '0.12 g CO₂ / view', caption: 'Cleaner than 87% of pages tested', busy: false,
+  });
 });
 
-test('missing, malformed or out-of-range results never become zero emissions', () => {
-  for (const value of [null, {}, { c: null, p: 50 }, { c: '', p: 50 }, { c: true, p: 50 },
-    { c: 'NaN', p: 50 }, { c: -1, p: 50 }, { c: 1, p: 101 }, { c: Infinity, p: 10 }, { c: '<script>', p: 80 }]) {
-    assert.equal(parseCarbonResult(value), null);
+test('a measurement arriving after the translated loading caption replaces that caption', () => {
+  assert.equal(localizeCarbonBadge('0.12g of CO2/view', '每次访问的估算碳排放Cleaner than 87% of pages tested', 'zh').caption, '比 87% 的已测试页面更清洁');
+});
+
+test('zero and small positive emissions keep their existing formatting', () => {
+  assert.equal(localizeCarbonBadge('0g of CO2/view', 'Cleaner than 0% of pages tested', 'zh').value, '0.00 g CO₂ / 次');
+  assert.equal(localizeCarbonBadge('0.003g of CO2/view', 'Cleaner than 99.5% of pages tested', 'en').value, '<0.01 g CO₂ / view');
+});
+
+test('official loading and failure states retain existing messages in both languages', () => {
+  assert.deepEqual(localizeCarbonBadge('Measuring CO2…', '', 'zh'), {
+    value: '测量中…', caption: '每次访问的估算碳排放', busy: true,
+  });
+  assert.deepEqual(localizeCarbonBadge('No Result', '', 'zh'), {
+    value: '暂不可用', caption: '暂未取得测量结果', busy: false,
+  });
+  assert.deepEqual(localizeCarbonBadge('No Result', '', 'en'), {
+    value: 'Unavailable', caption: 'Measurement is temporarily unavailable', busy: false,
+  });
+});
+
+test('malformed official results never appear as valid measurements', () => {
+  for (const value of ['', 'undefined', 'NaN', '-1', 'Infinity']) {
+    assert.equal(localizeCarbonBadge(`${value}g of CO2/view`, 'Cleaner than 80% of pages tested', 'zh').value, '暂不可用');
   }
+  assert.equal(localizeCarbonBadge('0.12g of CO2/view', 'Cleaner than 101% of pages tested', 'zh').value, '暂不可用');
 });
 
-test('only the public page path is sent and cached; query and hash do not create new measurements', async () => {
-  const cache = storage();
-  const request = async (url, options) => {
-    assert.equal(url, `https://api.websitecarbon.com/b?url=${encodeURIComponent(page)}`);
-    assert.equal(options.credentials, 'omit');
-    assert.equal(options.referrerPolicy, 'no-referrer');
-    return new Response(JSON.stringify({ c: '0.12', p: 87 }));
-  };
-  assert.deepEqual(await loadCarbonResult(`${page}?q=private#section`, cache, request, now), { grams: 0.12, cleaner: 87 });
-  const noRequest = async () => { throw new Error('A fresh cache should avoid the API'); };
-  assert.deepEqual(await loadCarbonResult(page, cache, noRequest, now + 1000), { grams: 0.12, cleaner: 87 });
-});
-
-test('expired data is refreshed and one page never borrows another page’s result', async () => {
-  const cache = storage();
-  const oldResult = async () => new Response(JSON.stringify({ c: '0.12', p: 87 }));
-  const newResult = async () => new Response(JSON.stringify({ c: '0.25', p: 60 }));
-  await loadCarbonResult(page, cache, oldResult, now);
-  assert.deepEqual(await loadCarbonResult(page, cache, newResult, now + 86_400_000), { grams: 0.25, cleaner: 60 });
-  assert.deepEqual(await loadCarbonResult('https://zeefine.github.io/en/', cache, oldResult, now + 1000), { grams: 0.12, cleaner: 87 });
-});
-
-test('unavailable or corrupt browser storage does not prevent fetching a result', async () => {
-  const request = async () => new Response(JSON.stringify({ c: '0.12', p: 87 }));
-  const blocked = { getItem() { throw new Error('Blocked'); }, setItem() { throw new Error('Blocked'); } };
-  const corrupt = { getItem() { return '{broken'; }, setItem() {} };
-  for (const cache of [null, blocked, corrupt]) {
-    assert.deepEqual(await loadCarbonResult(page, cache, request, now), { grams: 0.12, cleaner: 87 });
+test('already translated text is left alone so observing the DOM cannot trigger a rewrite loop', () => {
+  for (const value of ['测量中…', '暂不可用', '0.12 g CO₂ / 次', '0.12 g CO₂ / view']) {
+    assert.equal(localizeCarbonBadge(value, '', 'zh'), null);
   }
-});
-
-test('HTTP failures and invalid responses are rejected rather than cached as successful measurements', async () => {
-  const cache = storage();
-  await assert.rejects(loadCarbonResult(page, cache, async () => new Response('', { status: 429 }), now));
-  await assert.rejects(loadCarbonResult(page, cache, async () => new Response('{}'), now));
-  await assert.rejects(loadCarbonResult(page, cache, async () => { throw new Error('Offline'); }, now));
-  const good = async () => new Response(JSON.stringify({ c: '0.12', p: 87 }));
-  assert.deepEqual(await loadCarbonResult(page, cache, good, now), { grams: 0.12, cleaner: 87 });
 });

@@ -8,31 +8,42 @@ const t = ui[locale];
 const pageUrl = new URL(Astro.url.pathname, Astro.site).href;
 ---
 
-<div class="carbon-badge" data-carbon-badge data-page-url={pageUrl} aria-live="polite" aria-atomic="true">
-  <a class="carbon-pill" href="https://www.websitecarbon.com/" target="_blank" rel="noopener noreferrer" aria-describedby="carbon-caption">
-    <span class="carbon-leaf" aria-hidden="true" set:html={leafIcon} />
+<div id="wcb" class="carbonbadge carbon-badge" data-carbon-badge data-page-url={pageUrl} aria-live="polite" aria-atomic="true">
+  <span class="carbon-leaf" aria-hidden="true" set:html={leafIcon} />
+  <a class="carbon-placeholder carbon-pill" href="https://www.websitecarbon.com/" target="_blank" rel="noopener noreferrer" aria-describedby="carbon-caption">
     <span class="carbon-value" data-carbon-value>{t.carbonPending}</span>
     <span class="carbon-divider" aria-hidden="true"></span>
     <span class="carbon-brand" lang="en">Website Carbon</span>
   </a>
-  <p class="carbon-caption" id="carbon-caption" data-carbon-caption>{t.carbonEstimate}</p>
+  <p class="carbon-placeholder carbon-caption" id="carbon-caption" data-carbon-caption>{t.carbonEstimate}</p>
 </div>
 
 <script>
   import '../scripts/carbon-badge';
 </script>
 
-<style>
-  .carbon-badge { min-width: 0; max-width: 100%; display: grid; grid-template-columns: minmax(0, max-content); justify-content: start; gap: 8px; }
-  .carbon-pill { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; line-height: 1.5; text-decoration: none; }
-  a.carbon-pill:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
-  a.carbon-pill:focus-visible { border-radius: 999px; }
-  .carbon-leaf { display: inline-flex; flex-shrink: 0; width: 14px; height: 14px; color: var(--accent); }
-  .carbon-leaf :global(svg) { display: block; width: 100%; height: 100%; }
-  .carbon-value { min-width: 0; color: var(--accent); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .carbon-divider { width: 1px; height: 12px; flex-shrink: 0; background: var(--border); }
-  .carbon-brand { white-space: nowrap; }
+<style is:global>
+  /* Override the official script's injected styles without altering its data logic. */
+  #wcb.carbonbadge.carbon-badge { position: relative; min-width: 0; max-width: 100%; display: grid; grid-template-columns: minmax(0, max-content); justify-content: start; gap: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  #wcb.carbonbadge:has(#wcb_p) .carbon-placeholder { display: none; }
+  #wcb.carbonbadge #wcb_p, #wcb.carbonbadge .carbon-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; max-width: 100%; padding: 8px 12px 8px 34px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); text-decoration: none; }
+  #wcb.carbonbadge #wcb_p:has(a:hover), #wcb.carbonbadge .carbon-pill:hover { border-color: var(--accent); color: var(--accent); }
+  #wcb.carbonbadge #wcb_g, #wcb.carbonbadge #wcb_a, #wcb.carbonbadge #wcb_2 { margin: 0; padding: 0; border: 0; background: transparent; font: inherit; line-height: inherit; text-decoration: none; }
+  #wcb.carbonbadge #wcb_g, #wcb.carbonbadge .carbon-value { min-width: 0; color: var(--accent); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  #wcb.carbonbadge #wcb_g { display: inline; }
+  #wcb.carbonbadge #wcb_a { display: inline-flex; align-items: center; gap: 8px; color: inherit; white-space: nowrap; }
+  #wcb.carbonbadge #wcb_a::before, #wcb.carbonbadge .carbon-divider { content: ''; width: 1px; height: 12px; flex-shrink: 0; background: var(--border); }
+  /* Preserve the whole pill as the link target around the official brand link. */
+  #wcb.carbonbadge #wcb_a::after { content: ''; position: absolute; inset: 0; border-radius: 999px; }
+  #wcb.carbonbadge #wcb_a:focus-visible { outline: none; }
+  #wcb.carbonbadge #wcb_p:has(a:focus-visible), #wcb.carbonbadge .carbon-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 999px; }
+  #wcb.carbonbadge .carbon-leaf { position: absolute; top: 11px; left: 12px; z-index: 1; display: inline-flex; width: 14px; height: 14px; color: var(--accent); pointer-events: none; }
+  #wcb.carbonbadge .carbon-leaf svg { display: block; width: 100%; height: 100%; }
+  #wcb.carbonbadge .carbon-brand { white-space: nowrap; }
   /* Let the pill determine the column width; longer captions wrap beneath it. */
-  .carbon-caption { margin: 0; width: 0; min-width: 100%; min-height: 1.8em; text-align: center; font-size: 12px; line-height: 1.8; color: var(--muted); }
-  @media (pointer: coarse) { .carbon-pill { min-height: 44px; } }
+  #wcb.carbonbadge #wcb_2, #wcb.carbonbadge .carbon-caption { display: block; margin: 0; width: 0; min-width: 100%; min-height: 1.8em; text-align: center; font-size: 12px; line-height: 1.8; color: var(--muted); }
+  @media (pointer: coarse) {
+    #wcb.carbonbadge #wcb_p, #wcb.carbonbadge .carbon-pill { min-height: 44px; }
+    #wcb.carbonbadge .carbon-leaf { top: 15px; }
+  }
 </style>

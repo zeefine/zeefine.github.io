@@ -69,10 +69,10 @@
 
 - 所有页面共用 FooterContent 双栏布局及 CarbonBadge。碳排放在桌面页脚右侧，手机端位于个人信息下方、组间距 24px。细边框胶囊包含叶子图标、每次访问的估算 CO₂ 排放和 Website Carbon 来源链接；说明文字在胶囊正下方居中对齐，间距 8px，测量成功后显示比多少比例的已测试页面更清洁。
 - 沿用现有浅深色主题变量、12px 字号、灰绿文字与强调绿；胶囊背景透明、宽度随内容适配，桌面最小高度 36px，触屏为 44px；没有循环动效，文字与状态随中英文界面切换。
-- 通过官方徽章使用的 `https://api.websitecarbon.com/b?url=…` 接口读取每个公开页面的 `c`（克 / 次）、`p`（已测试页面比较百分比）。仅发送配置站点的页面地址，不附带搜索词、查询参数、片段、Cookie 或 Referer；页脚进入视口附近才请求数据。
-- 成功结果按页面路径缓存在 localStorage 中 24 小时；缓存失效后重新请求，存储被禁用或损坏时仍能测量。响应必须是合法非负排放量和 0–100 的百分比；网络错误、12 秒超时或无有效结果时显示“暂不可用”，不使用示例数字或将缺失值当成零。
+- 页脚进入视口附近后加载官方 `https://unpkg.com/website-carbon-badges@1.1.3/b.min.js`，由官方脚本读取 `window.location.href` 并调用 `/b?url=…` 接口，负责请求、结果渲染和浏览器缓存。仅在配置站点的域名下加载；URL 和请求策略沿用官方行为（包含当前查询参数和片段），不再维护独立请求逻辑。
+- 缓存由官方脚本以 `wcb_` 开头的键保存在 localStorage，按完整 URL 区分；超过 24 小时先展示缓存并在后台刷新，更新的数据留待后续读取。缓存、存储异常和请求超时策略均沿用官方脚本。现有适配只将官方加载、成功和 `No Result` 文本转换为当前中英文文案，保留两位小数及小于 0.01 的展示；失败仍显示“暂不可用”，不添加历史报告入口，不将缺失值当成零。
 - 本地 / 预览域名和无脚本时显示“待测量”及来源链接，不把本地页面送测，也不将线上旧版本的数据标为本地结果。构建不依赖外部接口可用性；真实数值需要部署后由官方服务返回。
-- 官方参考：[徽章文档](https://www.websitecarbon.com/badge/)、[自定义样式](https://www.websitecarbon.com/faq/#custom-badge)、[接口调用与响应字段](https://unpkg.com/website-carbon-badges@1.1.3/b.min.js)。实现为原生 Astro / TypeScript 组件，无新增运行依赖。
+- 官方参考：[徽章文档](https://www.websitecarbon.com/badge/)、[自定义样式](https://www.websitecarbon.com/faq/#custom-badge)、[接口调用与响应字段](https://unpkg.com/website-carbon-badges@1.1.3/b.min.js)。使用官方 `#wcb` 容器和脚本生成的 `#wcb_p / #wcb_g / #wcb_a / #wcb_2` 结构，通过 CSS 覆盖默认外观；无新增 npm 依赖。
 
 ## 中英文界面与文章翻译
 
@@ -176,7 +176,7 @@
 - `src/scripts/navigation.ts`：两种语言、所有页面的共用手机菜单；`src/scripts/home.ts`：动效状态。
 - `src/scripts/softlight.ts`：连续曲线、分层呼吸与柔光播放控制。
 - `src/scripts/theme.ts`、`src/components/ThemeToggle.astro`：外观切换。
-- `src/components/FooterContent.astro`、`CarbonBadge.astro`、`src/scripts/carbon-badge.ts`、`src/lib/carbon.ts`：页脚布局、碳排放状态、请求与缓存。
+- `src/components/FooterContent.astro`、`CarbonBadge.astro`、`src/scripts/carbon-badge.ts`、`src/lib/carbon.ts`：页脚布局、官方徽章脚本加载、样式和中英文显示适配。
 - `src/layouts/BaseLayout.astro`：共享外观、阅读页外壳与元数据。
 - `README.md`：运行说明与日常修改入口；`docs/garden-growth.md`、`docs/garden-motion-parameters.md`：成长结构、过渡、调试恢复与动态参数细节。
 - `astro.config.mjs`：静态输出、站点地址、中英文 i18n 路由、React / Tailwind 集成与 Markdown 双主题语法高亮。
@@ -202,7 +202,7 @@ npm run build
 
 - 搜索测试位于 `tests/archive-search.test.mjs`；中文封面换行与截断测试位于 `tests/bookshelf-text.test.mjs`；相同搜索结果不重置、ID 集合变化与显示状态通知测试位于 `tests/archive-bookshelf.test.mjs`。
 - 国际化测试位于 `tests/i18n.test.mjs`，覆盖路径往返、译文替换 / 去重、原文日期、无译文后备、错误关联、英文单复数，以及首篇 / 中间篇 / 末篇 / 单篇的翻页边界和译文对应关系。
-- 碳排放测试位于 `tests/carbon.test.mjs`，覆盖官方字段解析、错误数据、去除查询参数与片段、逐页缓存、过期刷新、存储受限及外部服务失败。
+- 碳排放测试位于 `tests/carbon.test.mjs`，覆盖官方脚本生成文本的双语显示、异步结果替换加载提示、零与小数值格式、失败和错误结果，以及 DOM 观察时不重复改写已翻译的内容。请求和缓存由官方脚本负责。
 - 树形测试位于 `tests/garden-tree.test.mjs`，覆盖几何与实例数据有效性、横向树冠与接地边界、不同访问生成同一形态，以及资源释放。
 - `tests/garden-motion.test.mjs` 验证静止期间观察角度不变、切换方向按时停止、暂停 / 减少动态效果及快速切换。
 - 同一测试文件另覆盖风动在 8 / 30 / 60 / 120 FPS 下的周期一致性、前台掉帧与长时间播放、暂停 / 后台恢复不跳时、时间轴两端与定点续播，以及无效时间输入。
