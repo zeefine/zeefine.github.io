@@ -18,15 +18,18 @@ export function createGardenPollen() {
   const phase = { value: 0 };
   const pixelScale = { value: 1 };
   const shade = { value: new THREE.Color(0xe8b95b) };
+  const night = { value: 0 };
   const material = new THREE.ShaderMaterial({
-    uniforms: { phase, pixelScale, shade },
+    uniforms: { phase, pixelScale, shade, night },
     transparent: true, depthWrite: false, toneMapped: false,
     vertexShader: `
       attribute vec2 seed;
       uniform float phase;
       uniform float pixelScale;
+      uniform float night;
       varying float visibility;
       varying float softness;
+      varying float glowing;
       void main() {
         float breeze = phase - position.x * .52 + seed.x;
         float drift = fract((phase + seed.x) / 6.2831853);
@@ -36,19 +39,33 @@ export function createGardenPollen() {
         // Disappear completely at both ends of the ascent before recycling.
         visibility = smoothstep(.0, .23, drift) * (1. - smoothstep(.65, 1., drift));
         softness = smoothstep(.68, .97, seed.y);
+        // Only a few low points glow. Each follows the same seamless eight-second loop.
+        glowing = night * step(position.y, 3.3) * step(.44, seed.y);
+        if (night > 0.) {
+          float pulse = .5 + .5 * sin(2. * phase + seed.x * 3. + seed.y * 5.);
+          p.y -= .32 * glowing;
+          visibility *= mix(.38, .54 + .46 * pulse, glowing);
+        }
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
-        gl_PointSize = pixelScale * (3.6 + 2.6 * seed.y + 8. * softness);
+        gl_PointSize = pixelScale * mix(3.6 + 2.6 * seed.y + 8. * softness, 20. + 12. * seed.y, glowing);
       }
     `,
     fragmentShader: `
       uniform vec3 shade;
       varying float visibility;
       varying float softness;
+      varying float glowing;
       void main() {
         float d = length(gl_PointCoord - .5) * 2.;
         float edge = 1. - smoothstep(.0, 1., d);
         vec3 tint = mix(shade, vec3(1., .985, .86), softness);
         gl_FragColor = vec4(tint, edge * visibility * mix(.82, .32, softness));
+        if (glowing > 0.) {
+          float core = 1. - smoothstep(.035, .18, d);
+          float glow = .36 * edge * edge + .64 * core;
+          vec3 amber = mix(vec3(1., .55, .09), vec3(1., .95, .58), core);
+          gl_FragColor = vec4(amber, glow * visibility);
+        }
         #include <colorspace_fragment>
       }
     `,
@@ -62,7 +79,10 @@ export function createGardenPollen() {
     resize(width: number, pixelRatio: number) {
       pixelScale.value = pixelRatio * THREE.MathUtils.clamp(width / 1120, .65, 1.1);
     },
-    setDark(dark: boolean) { shade.value.setHex(dark ? 0xffe6ab : 0xe8b95b); },
+    setDark(dark: boolean) {
+      shade.value.setHex(dark ? 0xffe6ab : 0xe8b95b);
+      night.value = dark ? 1 : 0;
+    },
     dispose() {
       points.removeFromParent();
       geometry.dispose();

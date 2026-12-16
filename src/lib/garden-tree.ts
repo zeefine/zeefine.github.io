@@ -90,10 +90,12 @@ function makeBark(random: () => number): THREE.CanvasTexture | null {
 /** Thin leaves scatter some light from the reverse face, using the same shadowed
  * incident light as the standard material. The depth pass only needs the wind. */
 function addLeafLight(material: THREE.MeshPhysicalMaterial) {
+  const moonlight = { value: 0 };
   const motion = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     motion(shader, renderer);
+    shader.uniforms.moonlight = moonlight;
     const varyings = 'varying float leafThinness;\nvarying float leafWetness;\n';
     shader.vertexShader = varyings + shader.vertexShader.replace(
       '#include <color_vertex>', `
@@ -105,7 +107,7 @@ function addLeafLight(material: THREE.MeshPhysicalMaterial) {
       float exposure = smoothstep(1.5, 6.5, anchor.y - 0.7 * anchor.x);
       vColor.rgb *= mix(vec3(0.64, 0.89, 1.10), vec3(1.32, 1.18, 0.93), exposure);
     `);
-    shader.fragmentShader = varyings + shader.fragmentShader.replace(
+    shader.fragmentShader = 'uniform float moonlight;\n' + varyings + shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>', `
       #include <roughnessmap_fragment>
       roughnessFactor *= 1.0 - .52 * leafWetness;
@@ -118,8 +120,11 @@ function addLeafLight(material: THREE.MeshPhysicalMaterial) {
         float back = max(0.0, -dot(n, light.direction));
         float edge = 1.0 - saturate(dot(n, viewDir));
         float scatter = back * (0.30 + 0.22 * leafThinness) + 0.12 * edge * edge * leafThinness;
-        result.directDiffuse += light.color * BRDF_Lambert(surface.diffuseColor)
-          * vec3(1.12, 1.0, 0.68) * scatter;
+        vec3 transmission = mix(vec3(1.12, 1.0, 0.68), vec3(.88, 1.14, 1.55), moonlight);
+        result.directDiffuse += light.color * BRDF_Lambert(surface.diffuseColor) * transmission * scatter;
+        // A narrow silver lining only on lit margins, including the shadow mask.
+        result.directSpecular += light.color * moonlight * leafThinness * edge * edge
+          * vec3(.044, .069, .092) * abs(dot(n, light.direction));
         result.directSpecular += light.color * vec3(.032, .057, .068)
           * leafWetness * (.18 + edge * edge);
       }
@@ -127,7 +132,8 @@ function addLeafLight(material: THREE.MeshPhysicalMaterial) {
       #define RE_Direct gardenLeafLight
     `);
   };
-  material.customProgramCacheKey = () => key + '|leaf-light-v1';
+  material.customProgramCacheKey = () => key + '|leaf-light-v2';
+  return moonlight;
 }
 
 function makeBranches(branches: Branch[], random: () => number) {
@@ -241,6 +247,7 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
   setLeafEdges: (enabled: boolean) => void;
   setLeafBlades: (enabled: boolean) => void;
   setTwigs: (enabled: boolean) => void;
+  setDark: (dark: boolean) => void;
   setWindTravel: (enabled: boolean) => void;
   updateMotion: (seconds: number) => void;
   setWateringTime: (seconds: number) => void;
@@ -453,7 +460,7 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
   const leafDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   const woodDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   leafMotion.apply(leafMaterial);
-  addLeafLight(leafMaterial);
+  const moonlight = addLeafLight(leafMaterial);
   leafMotion.apply(leafDepthMaterial);
   for (const material of [barkMaterial, woodDepthMaterial, leafMaterial, leafDepthMaterial]) twigMotion.apply(material);
   wood.customDepthMaterial = woodDepthMaterial;
@@ -497,6 +504,11 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
     setLeafEdges: leafMotion.setEdgesEnabled,
     setLeafBlades: leafMotion.setBladesEnabled,
     setTwigs: twigMotion.setEnabled,
+    setDark(dark) {
+      moonlight.value = dark ? 1 : 0;
+      barkMaterial.emissive.setHex(dark ? 0x826f6b : 0x76553b);
+      leafMaterial.emissive.setHex(dark ? 0x417583 : 0x497353);
+    },
     setWindTravel: enabled => { windTravel.value = enabled ? 1 : 0; },
     updateMotion: leafMotion.setTime,
     setWateringTime: leafMotion.setWateringTime,
