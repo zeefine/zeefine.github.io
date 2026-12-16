@@ -30,3 +30,12 @@ export const GARDEN_GROWTH: Record<GardenGrowthStage, GrowthProfile> = {
 
 // Approved mature bounds, rounded to 0.001 model units. A shared frame makes growth visible.
 export const GARDEN_REFERENCE_FRAME = { width: 9.056, height: 7.633, depth: 6.001, centerY: 3.8054 } as const;
+
+/** Fit the same mature tree at every stage. In portrait, allow for the longer left branches. */
+export function gardenFrame(aspect: number) {
+  const { width, height } = GARDEN_REFERENCE_FRAME;
+  const halfHeight = Math.max(height * .55, width * .58 / aspect);
+  const halfWidth = halfHeight * aspect;
+  const shift = Math.min(0, halfWidth - width * .61);
+  return { halfHeight, left: shift - halfWidth, right: shift + halfWidth };
+}

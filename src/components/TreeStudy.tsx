@@ -69,6 +69,7 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
   const [attempt, setAttempt] = useState(0);
   const [stage, setStage] = useState<GardenGrowthStage>('growing');
   const [growing, setGrowing] = useState(false);
+  const [showering, setShowering] = useState(false);
   const [study, setStudy] = useState<GardenStudy>('tree');
   /* GARDEN_DEBUG：保留视角与面板状态，当前只展示正面整树。
   const debugOpen = useRef(false);
@@ -109,6 +110,7 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
     setStatus('loading');
     setStage(savedStage.current);
     setGrowing(false);
+    setShowering(false);
     /* GARDEN_DEBUG：重新初始化调试面板。
     setView(0);
     setEdges(true);
@@ -132,6 +134,8 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
         if (!cancelled) setStatus('error');
       }, onWindTime, savedStage.current, active => {
         if (!cancelled) setGrowing(active);
+      }, active => {
+        if (!cancelled) setShowering(active);
       });
       setStatus('ready');
     }).catch(() => { if (!cancelled) setStatus('error'); });
@@ -150,7 +154,8 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
           {status === 'loading' ? t.loading : t.unavailable}
         </p>}
       </div>
-      <GardenWatering locale={locale} ready={status === 'ready'} growing={growing} onProgress={applyProgress} onWater={() => scene.current?.water()} />
+      <GardenWatering locale={locale} ready={status === 'ready'} growing={growing} showering={showering}
+        onProgress={applyProgress} onWater={() => scene.current?.water()} />
       {/* GARDEN_DEBUG：视角切换与调试面板暂不渲染，保留全部控件以便恢复。
       {status === 'ready' && <div className="tree-study-controls">
         <div className="tree-study-views" role="group" aria-label={t.views}>

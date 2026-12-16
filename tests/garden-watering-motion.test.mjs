@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Matrix4, Vector3, OrthographicCamera, MeshPhysicalMaterial, MeshDepthMaterial, MathUtils } from 'three';
+import { Matrix4, Vector3, OrthographicCamera, MeshPhysicalMaterial, MeshDepthMaterial, MathUtils, ShaderLib } from 'three';
 import { createGardenTree } from '../src/lib/garden-tree.ts';
 import { createLeafMotion } from '../src/lib/garden-leaf-motion.ts';
 import { createWaterDrops } from '../src/lib/garden-water-drops.ts';
-import { createWateringClock, wateringTargets, wateringDrops, sampleWaterDrop,
+import { createWateringClock, wateringTargets, wateringDrops, sampleWaterDrop, sampleSplash, SPLASH_SECONDS, WATER_ECHO_DELAY,
   WATERING_SECONDS, WATER_IMPACT_COUNT, WATER_RESPONSE_SECONDS, WATER_LEAF_RESPONSE } from '../src/lib/garden-watering-motion.ts';
-import { GARDEN_REFERENCE_FRAME, GARDEN_GROWTH_STAGES } from '../src/lib/garden-growth.ts';
+import { gardenFrame, GARDEN_REFERENCE_FRAME, GARDEN_GROWTH_STAGES } from '../src/lib/garden-growth.ts';
 
 test('water falls monotonically from above, reaches real leaves, and finishes before unlocking', () => {
   for (const stage of GARDEN_GROWTH_STAGES) {
@@ -41,6 +41,31 @@ test('water falls monotonically from above, reaches real leaves, and finishes be
   }
 });
 
+test('paired drops take different paths and splash only briefly at contact', () => {
+  const [first, echo] = wateringDrops([[1, 4, 0]]);
+  const hit = first.delay + first.duration;
+  assert.ok(echo.radius < first.radius);
+  assert.notEqual(first.drift, echo.drift);
+  assert.equal(echo.delay - first.delay, WATER_ECHO_DELAY);
+  for (const drop of [first, echo]) {
+    const contact = drop.delay + drop.duration;
+    const before = sampleWaterDrop(drop, contact - .2);
+    const impact = sampleWaterDrop(drop, contact);
+    assert.ok(impact.stretch > before.stretch);
+    assert.equal(impact.x, drop.target[0]);
+    assert.equal(impact.y, drop.target[1]);
+    assert.ok(sampleWaterDrop(drop, contact + .05).stretch < impact.stretch);
+  }
+  for (const side of [-1, 1]) {
+    assert.equal(sampleSplash(first, hit - .01, side), null);
+    const bead = sampleSplash(first, hit + SPLASH_SECONDS / 2, side);
+    assert.ok((bead.x - first.target[0]) * side > 0);
+    assert.ok(bead.y > first.target[1] && bead.radius > 0 && bead.radius < first.radius);
+    assert.ok(sampleSplash(first, hit + SPLASH_SECONDS * .95, side).y < first.target[1]);
+    assert.equal(sampleSplash(first, hit + SPLASH_SECONDS + .01, side), null);
+  }
+});
+
 test('target selection uses exposed canopy surfaces and is deterministic', () => {
   const points = [[0, 1, 0], [0, 3, 0], [2, 2, 0], [-2, 2, 0]];
   assert.deepEqual(wateringTargets(points), [[0, 3, 0], [2, 2, 0], [-2, 2, 0]]);
@@ -69,8 +94,11 @@ test('leaf impact and its shadow share separate uniforms without resetting or ch
   try {
     const shaders = materials.map(material => {
       motion.apply(material);
-      const shader = { uniforms: {}, vertexShader: '#include <beginnormal_vertex>\n#include <begin_vertex>' };
+      const base = material.isMeshDepthMaterial ? ShaderLib.depth : ShaderLib.physical;
+      const shader = { uniforms: {}, vertexShader: base.vertexShader };
       material.onBeforeCompile(shader, null);
+      const setup = shader.vertexShader.indexOf('waterResponse = gardenWaterResponse();');
+      assert.ok(setup >= 0 && setup < shader.vertexShader.indexOf('transformed = gardenLeafPosition();'));
       return shader;
     });
     assert.equal(shaders[0].uniforms.wateringTime, shaders[1].uniforms.wateringTime);
@@ -96,11 +124,17 @@ test('drop rendering reuses a bounded instance buffer and disposes all GPU resou
   resources.forEach(resource => resource.addEventListener('dispose', () => disposed.add(resource)));
   try {
     assert.equal(effect.mesh.visible, false);
+    assert.equal(buffer.count, 8);
+    assert.equal(effect.mesh.count, 0);
+    effect.update(.4);
     assert.equal(effect.mesh.count, 4);
+    effect.update(.81);
+    assert.ok(effect.mesh.count > 4 && effect.mesh.count <= buffer.count);
     for (let round = 0; round < 5; round++) {
       for (const seconds of [0, .3, .9, 1.8, -1]) effect.update(seconds);
     }
     assert.equal(effect.mesh.visible, false);
+    assert.equal(effect.mesh.count, 0);
     assert.equal(effect.mesh.instanceMatrix, buffer);
     assert.ok(buffer.array.every(Number.isFinite));
   } finally { effect.dispose(); }
@@ -108,12 +142,18 @@ test('drop rendering reuses a bounded instance buffer and disposes all GPU resou
 });
 
 test('watering flex is visible near impacts at the regular desktop scale without whipping leaves', () => {
-  const width = 1120, height = 468, frame = GARDEN_REFERENCE_FRAME;
-  const halfHeight = Math.max(frame.height * .56, frame.width * .58 / (width / height));
-  const camera = new OrthographicCamera(-halfHeight * width / height, halfHeight * width / height, halfHeight, -halfHeight, .1, 100);
-  camera.position.set(0, frame.centerY + .45, 18);
+  const width = 1280, height = 524, frame = GARDEN_REFERENCE_FRAME;
+  const { halfHeight, left, right } = gardenFrame(width / height);
+  const camera = new OrthographicCamera(left, right, halfHeight, -halfHeight, .1, 100);
+  camera.position.set(0, frame.centerY + 3.2, 18);
   camera.lookAt(0, frame.centerY, 0); camera.updateMatrixWorld();
-  const { strength, damping, frequency } = WATER_LEAF_RESPONSE;
+  const { strength, damping, frequency, echo } = WATER_LEAF_RESPONSE;
+  function pulseAt(age) {
+    if (age <= 0 || age >= WATER_RESPONSE_SECONDS) return 0;
+    const envelope = MathUtils.smoothstep(age, 0, .055) * Math.exp(-damping * age)
+      * (1 - MathUtils.smoothstep(age, .65, WATER_RESPONSE_SECONDS));
+    return envelope * Math.sin(age * frequency * Math.PI * 2);
+  }
   for (const stage of GARDEN_GROWTH_STAGES) {
     const tree = createGardenTree(stage), leaves = tree.group.children[1];
     try {
@@ -136,10 +176,7 @@ test('watering flex is visible near impacts at the regular desktop scale without
           let response = 0;
           for (const { drop, proximity } of nearby) {
             const age = time - drop.delay - drop.duration - variation.getX(i) * .045;
-            if (age <= 0 || age >= WATER_RESPONSE_SECONDS) continue;
-            const envelope = MathUtils.smoothstep(age, 0, .055) * Math.exp(-damping * age)
-              * (1 - MathUtils.smoothstep(age, .65, WATER_RESPONSE_SECONDS));
-            const pulse = proximity * envelope * Math.sin(age * frequency * Math.PI * 2);
+            const pulse = proximity * (pulseAt(age) + echo * pulseAt(age - WATER_ECHO_DELAY));
             if (Math.abs(pulse) > Math.abs(response)) response = pulse;
           }
           point.set(0, 1, .025 + strength * variation.getY(i) * response).applyMatrix4(matrix).project(camera);

@@ -1,6 +1,6 @@
 import { Vector4, type Material } from 'three';
 import { windEnvelopeShader } from './garden-wind-field.ts';
-import { WATER_IMPACT_COUNT, WATER_RESPONSE_SECONDS, WATER_LEAF_RESPONSE, WATERING_SECONDS, wateringDrops, type WaterPoint } from './garden-watering-motion.ts';
+import { WATER_ECHO_DELAY, WATER_IMPACT_COUNT, WATER_RESPONSE_SECONDS, WATER_LEAF_RESPONSE, WATERING_SECONDS, wateringDrops, type WaterPoint } from './garden-watering-motion.ts';
 
 /** Weight, local X/Y derivatives and side, for the existing narrow leaf mesh. */
 export function leafEdgeShape(along: number, across: number): readonly [number, number, number, number] {
@@ -94,41 +94,55 @@ export function createLeafMotion(time = { value: 0 }, travel = { value: 1 }, tar
               * gardenLeafWave(leafMotionTime * 0.125 + leafBladeVariation.x)
               * gardenWindEnvelope(leafMotionTime);
           }
-          float gardenWaterAmplitude() {
-            if (wateringTime < 0.0) return 0.0;
-            float response = 0.0;
+          // Compute both channels once, before the normal and position passes.
+          vec2 waterResponse;
+          float gardenPulse(float age) {
+            if (age <= 0.0 || age >= ${WATER_RESPONSE_SECONDS}) return 0.0;
+            float envelope = smoothstep(0.0, 0.055, age) * exp(-${WATER_LEAF_RESPONSE.damping.toFixed(1)} * age)
+              * (1.0 - smoothstep(0.65, ${WATER_RESPONSE_SECONDS}, age));
+            return envelope * sin(age * ${(WATER_LEAF_RESPONSE.frequency * Math.PI * 2).toFixed(8)});
+          }
+          vec2 gardenWaterResponse() {
+            vec2 response = vec2(0.0);
+            if (wateringTime < 0.0) return response;
             // Leaf-local flex only: no trunk, branch, camera or instance rotation.
             vec3 attachment = instanceMatrix[3].xyz;
             for (int i = 0; i < ${WATER_IMPACT_COUNT}; i++) {
               vec4 impact = wateringImpacts[i];
               float age = wateringTime - impact.w - fract(leafBladeVariation.x) * 0.045;
-              if (age <= 0.0 || age >= ${WATER_RESPONSE_SECONDS}) continue;
+              if (age <= 0.0 || age >= ${WATER_RESPONSE_SECONDS + WATER_ECHO_DELAY}) continue;
               vec3 offset = (attachment - impact.xyz) / vec3(1.05, 0.8, 1.05);
-              float proximity = 1.0 - smoothstep(0.0, 1.0, dot(offset, offset));
-              float envelope = smoothstep(0.0, 0.055, age) * exp(-${WATER_LEAF_RESPONSE.damping.toFixed(1)} * age)
-                * (1.0 - smoothstep(0.65, ${WATER_RESPONSE_SECONDS}, age));
-              float pulse = proximity * envelope * sin(age * ${(WATER_LEAF_RESPONSE.frequency * Math.PI * 2).toFixed(8)});
-              if (abs(pulse) > abs(response)) response = pulse;
+              float distanceSq = dot(offset, offset);
+              if (distanceSq >= 1.0) continue;
+              float proximity = 1.0 - smoothstep(0.0, 1.0, distanceSq);
+              float echo = age - ${WATER_ECHO_DELAY};
+              float pulse = proximity * (gardenPulse(age) + ${WATER_LEAF_RESPONSE.echo} * gardenPulse(echo));
+              if (abs(pulse) > abs(response.x)) response.x = pulse;
+              float sheen = smoothstep(0.0, .06, age) * (1.0 - smoothstep(.18, .94, age));
+              response.y = max(response.y, proximity * proximity * sheen);
             }
-            return ${WATER_LEAF_RESPONSE.strength.toFixed(2)} * leafBladeVariation.y * response;
+            response.x *= ${WATER_LEAF_RESPONSE.strength.toFixed(2)} * leafBladeVariation.y;
+            return response;
           }
           vec3 gardenLeafPosition() {
             vec3 point = position;
             point.z += gardenEdgeAmplitude() * gardenEdgeShape().x
-              + (gardenBladeAmplitude() + gardenWaterAmplitude()) * gardenBladeShape().x;
+              + (gardenBladeAmplitude() + waterResponse.x) * gardenBladeShape().x;
             return point;
           }
           ${shader.vertexShader}`;
         shader.vertexShader = shader.vertexShader
+          .replace('#include <uv_vertex>', `#include <uv_vertex>
+            waterResponse = gardenWaterResponse();`)
           .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
             // Inverse-transpose of the summed local-Z displacement, before instancing.
             vec2 leafGradient = gardenEdgeAmplitude() * gardenEdgeShape().yz
-              + vec2(0.0, (gardenBladeAmplitude() + gardenWaterAmplitude()) * gardenBladeShape().y);
+              + vec2(0.0, (gardenBladeAmplitude() + waterResponse.x) * gardenBladeShape().y);
             objectNormal.xy -= objectNormal.z * leafGradient;`)
           .replace('#include <begin_vertex>', `#include <begin_vertex>
             transformed = gardenLeafPosition();`);
       };
-      material.customProgramCacheKey = () => 'garden-leaf-motion-v6';
+      material.customProgramCacheKey = () => 'garden-leaf-motion-v7';
     },
   };
 }

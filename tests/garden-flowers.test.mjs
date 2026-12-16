@@ -32,6 +32,39 @@ test('five deterministic flower clusters leave the trunk clear and stay below th
   } finally { first.dispose(); second.dispose(); }
 });
 
+test('flower heads remain distinct in the front view throughout a breeze', () => {
+  const flowers = createGardenFlowers();
+  try {
+    flowers.group.updateMatrixWorld();
+    const pitch = Math.atan2(3.2, 18);
+    const heads = flowers.group.children.flatMap(cluster => cluster.children.map(plant => {
+      const petals = plant.children[1];
+      const wind = petals.geometry.getAttribute('flowerBend');
+      const geometry = petals.geometry.clone().applyMatrix4(petals.matrixWorld).rotateX(pitch);
+      geometry.computeBoundingBox();
+      const { min, max } = geometry.boundingBox;
+      geometry.dispose();
+      return {
+        x: (min.x + max.x) / 2, y: (min.y + max.y) / 2,
+        rx: (max.x - min.x) / 2, ry: (max.y - min.y) / 2,
+        phase: wind.getZ(0), amplitude: wind.getW(0),
+      };
+    }));
+    // Approximate the outline by a projected ellipse, including the shader's depth drift.
+    for (let t = 0; t < 8; t += .125) {
+      const poses = heads.map(head => {
+        const p = t * Math.PI / 4 - head.phase;
+        const dx = head.amplitude * (Math.sin(p) + .24 * Math.sin(2 * p + .8));
+        return { ...head, x: head.x + dx, y: head.y - .3 * dx * Math.sin(pitch) };
+      });
+      for (const [i, a] of poses.entries()) for (const b of poses.slice(i + 1)) {
+        const gap = Math.hypot((a.x - b.x) / (a.rx + b.rx), (a.y - b.y) / (a.ry + b.ry));
+        assert.ok(gap > 1.05, `crowded flower heads at x=${a.x} and ${b.x}, t=${t}`);
+      }
+    }
+  } finally { flowers.dispose(); }
+});
+
 test('petals and stems share the wind clock, support reduced motion and release all resources', () => {
   const flowers = createGardenFlowers(), materials = new Set(), geometries = new Set();
   flowers.group.traverse(object => {
