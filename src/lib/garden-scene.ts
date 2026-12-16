@@ -172,6 +172,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     let visible = true;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    let dark = false;
     const motionControl = document.querySelector('.motion-control');
     // Use the shared control's rendered state; it also works when storage is blocked.
     const manuallyPaused = () => motionControl?.querySelector<HTMLElement>('[data-motion-icon="play"]')?.hidden === false;
@@ -277,13 +278,22 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     });
     const theme = guard(() => {
       const explicit = document.documentElement.dataset.theme;
-      const dark = explicit === 'dark' || (!explicit && systemDark.matches);
-      renderer.toneMappingExposure = dark ? .94 : 1.08;
-      sky.intensity = dark ? .78 : 1.04;
-      sunlight.color.setHex(dark ? 0xe1edff : 0xffefce);
-      sunlight.intensity = dark ? 2.55 : 4.15;
-      rim.intensity = dark ? .68 : .52;
-      groundMaterial.opacity = dark ? .14 : .11;
+      dark = explicit === 'dark' || (!explicit && systemDark.matches);
+      // Reuse the same shadow map and light directions. At night a cool sky
+      // separates the crown from the mist, with less reflected light below.
+      renderer.toneMappingExposure = dark ? .89 : 1.08;
+      sky.color.setHex(dark ? 0x93caff : 0xe4f3ff);
+      sky.groundColor.setHex(dark ? 0x598f89 : 0x92aa81);
+      sky.intensity = dark ? .85 : 1.04;
+      sunlight.color.setHex(dark ? 0xb7dcff : 0xffefce);
+      sunlight.intensity = dark ? 3.2 : 4.15;
+      rim.color.setHex(dark ? 0x81dcec : 0xc2e6ff);
+      rim.intensity = dark ? 1.24 : .52;
+      groundMaterial.color.setHex(dark ? 0x08151c : 0x314d40);
+      groundMaterial.opacity = dark ? .32 : .11;
+      tree.setDark(dark);
+      meadow.setDark(dark);
+      flowers.setDark(dark);
       pollen.setDark(dark);
       sync();
     });
@@ -340,6 +350,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
         }
         finishGrowth();
         const next = createGardenTree(stage);
+        next.setDark(dark);
         const previous = tree;
         const duration = growthTransitionSeconds(previous.stage, stage);
         const animate = options.animate && duration > 0

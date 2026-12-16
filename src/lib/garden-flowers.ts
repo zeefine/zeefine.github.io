@@ -179,6 +179,11 @@ export function createGardenFlowers() {
   });
   return {
     group,
+    setDark(dark: boolean) {
+      stemMaterial.emissive.setHex(dark ? 0x132d30 : 0x323d22);
+      petalMaterial.color.setHex(dark ? 0xeee7ff : 0xffffff);
+      centerMaterial.emissive.setHex(dark ? 0x604620 : 0x000000);
+    },
     update(seconds: number) { time.value = seconds; },
     setMotion(enabled: boolean) { strength.value = enabled ? 1 : 0; },
     dispose() { group.removeFromParent(); geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); group.clear(); },

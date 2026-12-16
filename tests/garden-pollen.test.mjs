@@ -30,9 +30,16 @@ test('pollen uses one fixed point cloud and follows the eight-second wind clock'
     const mobileSize = pixelScale.value;
     pollen.resize(1280, 2);
     assert.ok(mobileSize > 0 && mobileSize < pixelScale.value);
+    pollen.update(3);
+    const phaseBeforeSwitch = phase.value;
     pollen.setDark(true);
+    assert.equal(material.uniforms.night.value, 1);
     const night = shade.value.getHex();
     pollen.setDark(false);
+    assert.equal(material.uniforms.night.value, 0);
+    assert.equal(phase.value, phaseBeforeSwitch);
+    assert.equal(pollen.points.material, material);
+    assert.equal(pollen.points.geometry, geometry);
     assert.notEqual(shade.value.getHex(), night);
   } finally { pollen.dispose(); }
 });

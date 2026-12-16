@@ -283,6 +283,12 @@ export function createGardenGrass() {
   group.add(clover);
   return {
     group,
+    setDark(dark: boolean) {
+      // Keep the baked tip gradients, but let the meadow recede under the tree.
+      material.color.setHex(dark ? 0x9abbdc : 0xffffff);
+      material.emissive.setHex(dark ? 0x244752 : 0x70885a);
+      soilMaterial.color.setHex(dark ? 0x6999aa : 0xffffff);
+    },
     update(seconds: number) { time.value = seconds; },
     setMotion(active: boolean) { enabled.value = active ? 1 : 0; },
     dispose() {
