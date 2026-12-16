@@ -10,14 +10,17 @@ const copy = {
     unsaved: 'This browser cannot save progress. It may be lost when you close or reload the page.' },
 };
 
-export default function GardenWatering({ locale, ready, growing, onProgress, onWater }: {
-  locale: Locale; ready: boolean; growing: boolean; onProgress: (count: number, source: 'restore' | 'water') => void; onWater: () => void;
+export default function GardenWatering({ locale, ready, growing, showering, onProgress, onWater }: {
+  locale: Locale; ready: boolean; growing: boolean; showering: boolean;
+  onProgress: (count: number, source: 'restore' | 'water') => void; onWater: () => void;
 }) {
   const t = copy[locale];
   const store = useRef<ReturnType<typeof createGardenProgress> | null>(null);
   const waterTimer = useRef<number | null>(null);
   const [progress, setProgress] = useState<GardenProgress | null>(null);
-  const [watering, setWatering] = useState(false);
+  // Keep the same cooldown for static mode and wait for any suspended shower to finish.
+  const [cooldown, setCooldown] = useState(false);
+  const watering = cooldown || showering;
 
   useEffect(() => {
     let storage: Storage | null = null;
@@ -43,11 +46,11 @@ export default function GardenWatering({ locale, ready, growing, onProgress, onW
   }, [onProgress]);
 
   function water() {
-    if (!ready || growing || !store.current || waterTimer.current !== null) return;
-    setWatering(true);
+    if (!ready || growing || watering || !store.current || waterTimer.current !== null) return;
+    setCooldown(true);
     waterTimer.current = window.setTimeout(() => {
       waterTimer.current = null;
-      setWatering(false);
+      setCooldown(false);
     }, WATERING_SECONDS * 1000);
     const next = store.current.water();
     setProgress(next);
@@ -57,8 +60,8 @@ export default function GardenWatering({ locale, ready, growing, onProgress, onW
 
   // Stay mounted while the renderer loads so it can start at the saved growth stage.
   if (!ready || !progress) return null;
-  return <div className="garden-watering">
-    <button type="button" className="garden-water-button" disabled={watering || growing} data-watering={watering} onClick={water}>
+  return <div className="garden-watering" data-showering={showering}>
+    <button type="button" className="garden-water-button" disabled={watering || growing} onClick={water}>
       <svg className="garden-water-drop" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M12 3S5.5 10.3 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10.3 12 3 12 3Z" />
         <path d="M9 15a3 3 0 0 0 3 3" />

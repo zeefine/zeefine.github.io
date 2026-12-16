@@ -60,19 +60,24 @@ function makeBark(random: () => number): THREE.CanvasTexture | null {
   canvas.height = 512;
   const context = canvas.getContext('2d');
   if (!context) return null;
-  context.fillStyle = '#8d897b';
+  context.fillStyle = '#a48568';
   context.fillRect(0, 0, 256, 512);
-  // Long, broken ridges read as bark at normal viewing distance, without an asset request.
-  for (let stroke = 0; stroke < 950; stroke++) {
+  // Broad grain survives minification. Finer fibres follow the same grain on close inspection.
+  context.lineCap = 'round';
+  for (let stroke = 0; stroke < 640; stroke++) {
+    const ridge = stroke < 55;
     const x = random() * 256;
     const y = random() * 512;
-    const length = 8 + random() * 110;
-    const light = random() > 0.64;
-    context.strokeStyle = light ? `rgba(190,184,155,${0.08 + random() * 0.18})` : `rgba(35,41,31,${0.04 + random() * 0.16})`;
-    context.lineWidth = 0.4 + random() * 2.2;
+    const length = ridge ? 140 + random() * 250 : 18 + random() * 130;
+    context.strokeStyle = random() > .58 ? '#f3d6a2' : '#362a21';
+    context.globalAlpha = .07 + random() * .16;
+    context.lineWidth = ridge ? 4 + random() * 9 : .6 + random() * 1.8;
     context.beginPath();
-    context.moveTo(x, y);
-    context.bezierCurveTo(x + 2, y + length * 0.3, x - 2, y + length * 0.7, x + random() * 4 - 2, y + length);
+    // Wrap strokes across the repeating texture's top and bottom edges.
+    for (let start = y; start + length >= 0; start -= 512) {
+      context.moveTo(x, start);
+      context.bezierCurveTo(x + 6, start + length * .3, x - 5, start + length * .7, x + 1, start + length);
+    }
     context.stroke();
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -80,6 +85,49 @@ function makeBark(random: () => number): THREE.CanvasTexture | null {
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = 4;
   return texture;
+}
+
+/** Thin leaves scatter some light from the reverse face, using the same shadowed
+ * incident light as the standard material. The depth pass only needs the wind. */
+function addLeafLight(material: THREE.MeshPhysicalMaterial) {
+  const motion = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    motion(shader, renderer);
+    const varyings = 'varying float leafThinness;\nvarying float leafWetness;\n';
+    shader.vertexShader = varyings + shader.vertexShader.replace(
+      '#include <color_vertex>', `
+      #include <color_vertex>
+      leafWetness = waterResponse.y * smoothstep(.12, .72, position.y);
+      // Use the existing midrib-to-margin gradient. No extra instance attributes.
+      leafThinness = 1.0 - smoothstep(0.84, 1.07, color.r);
+      vec3 anchor = instanceMatrix[3].xyz;
+      float exposure = smoothstep(1.5, 6.5, anchor.y - 0.7 * anchor.x);
+      vColor.rgb *= mix(vec3(0.64, 0.89, 1.10), vec3(1.32, 1.18, 0.93), exposure);
+    `);
+    shader.fragmentShader = varyings + shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor *= 1.0 - .52 * leafWetness;
+    `).replace(
+      '#include <lights_physical_pars_fragment>', `
+      #include <lights_physical_pars_fragment>
+      void gardenLeafLight(IncidentLight light, vec3 pos, vec3 n, vec3 viewDir, vec3 coatNormal,
+                           PhysicalMaterial surface, inout ReflectedLight result) {
+        RE_Direct_Physical(light, pos, n, viewDir, coatNormal, surface, result);
+        float back = max(0.0, -dot(n, light.direction));
+        float edge = 1.0 - saturate(dot(n, viewDir));
+        float scatter = back * (0.30 + 0.22 * leafThinness) + 0.12 * edge * edge * leafThinness;
+        result.directDiffuse += light.color * BRDF_Lambert(surface.diffuseColor)
+          * vec3(1.12, 1.0, 0.68) * scatter;
+        result.directSpecular += light.color * vec3(.032, .057, .068)
+          * leafWetness * (.18 + edge * edge);
+      }
+      #undef RE_Direct
+      #define RE_Direct gardenLeafLight
+    `);
+  };
+  material.customProgramCacheKey = () => key + '|leaf-light-v1';
 }
 
 function makeBranches(branches: Branch[], random: () => number) {
@@ -370,13 +418,16 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
   }
 
   const bark = makeBark(randomSource(983));
-  const barkMaterial = new THREE.MeshStandardMaterial({ map: bark, bumpMap: bark, bumpScale: .008, color: bark ? '#ddd9c9' : '#777367', vertexColors: true, roughness: 1, emissive: '#716d5e', emissiveIntensity: .3 });
+  const barkMaterial = new THREE.MeshStandardMaterial({
+    map: bark, bumpMap: bark, bumpScale: .004, color: bark ? '#f8f4ea' : '#92775d',
+    vertexColors: true, roughness: .94, emissive: '#76553b', emissiveIntensity: .11,
+  });
   const leafMaterial = new THREE.MeshPhysicalMaterial({
     color: '#ffffff', vertexColors: true, metalness: 0,
-    roughness: 0.26, clearcoat: 0.8, clearcoatRoughness: 0.22,
+    roughness: .46, clearcoat: .22, clearcoatRoughness: .42,
     transparent: true, opacity: 0.74, depthWrite: false,
     side: THREE.DoubleSide, forceSinglePass: true,
-    emissive: '#728854', emissiveIntensity: 0.12,
+    emissive: '#497353', emissiveIntensity: .06,
   });
   const visibleBranches = branches.filter(branch => branch.visible);
   const wood = new THREE.Mesh(makeBranches(visibleBranches, random), barkMaterial);
@@ -402,6 +453,7 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
   const leafDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   const woodDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   leafMotion.apply(leafMaterial);
+  addLeafLight(leafMaterial);
   leafMotion.apply(leafDepthMaterial);
   for (const material of [barkMaterial, woodDepthMaterial, leafMaterial, leafDepthMaterial]) twigMotion.apply(material);
   wood.customDepthMaterial = woodDepthMaterial;

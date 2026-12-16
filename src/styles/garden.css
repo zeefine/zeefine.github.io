@@ -1,21 +1,91 @@
-.garden-heading { padding-block: 32px 8px; }
+.garden-heading { padding-block: 24px 4px; }
 .garden-heading h1 { margin: 0; color: var(--text); font-size: clamp(32px, 3vw, 40px); font-weight: 450; line-height: 1.2; letter-spacing: -.035em; }
 .tree-study { position: relative; padding-bottom: 16px; }
-.tree-study-canvas { position: relative; width: 100%; height: clamp(460px, 65vh, 680px); }
-.tree-study-canvas canvas { display: block; }
+.tree-study-canvas {
+  position: relative;
+  width: min(100vw, 1360px);
+  left: 50%;
+  transform: translateX(-50%);
+  /* Reserve room for navigation, the heading and the watering controls. */
+  height: clamp(300px, min(90vw, 100svh - 276px), 720px);
+}
+.tree-study-canvas canvas { display: block; width: 100%; height: 100%; }
+/* The light falls from the same upper left as the tree's key light. Keep
+   both washes behind the transparent renderer, clear of text and controls. */
+.tree-study-canvas::before,
+.tree-study-canvas::after {
+  content: "";
+  position: absolute;
+  inset: -12% -12% -2%;
+  pointer-events: none;
+  z-index: -1;
+}
+.tree-study-canvas::before {
+  mask-image: radial-gradient(ellipse 50% 50%, black 74%, transparent);
+  background:
+    radial-gradient(ellipse 29% 23% at 49% 81%, light-dark(#fffcdfb3, #929c6526), transparent),
+    radial-gradient(ellipse 36% 57% at 39% 43%, light-dark(#fff7d1c9, #788e6538), transparent),
+    radial-gradient(ellipse 26% 32% at 28% 69%, light-dark(#b4c9a594, #4575625e), transparent),
+    radial-gradient(ellipse 30% 38% at 70% 61%, light-dark(#afcab9a8, #33605f70), transparent),
+    radial-gradient(ellipse 42% 21% at 53% 78%, light-dark(#97b49473, #4069585e), transparent);
+}
+.tree-study-canvas::after {
+  /* One static tile. The grain fades long before the edge of the scene. */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='grain' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.83' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='white' filter='url(%23grain)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
+  opacity: .1;
+  mask-image: radial-gradient(ellipse 50% 49% at 50% 50%, black 48%, transparent);
+}
 .tree-study-renderer { position: absolute; inset: 0; }
-.garden-watering { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 16px; }
-.garden-water-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 160px; min-height: 46px; padding: 0 24px; border: 1px solid transparent; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 15px; }
+.garden-watering { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 20px; }
+.garden-water-button {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: 160px; min-height: 46px; padding: 0 24px;
+  border: 1px solid transparent; border-radius: 999px;
+  background: var(--accent); color: var(--on-accent); font-size: 15px;
+}
 .garden-water-button:hover:not(:disabled) { background: var(--accent-hover); }
 .garden-water-button:focus-visible { border-radius: 999px; }
 .garden-water-button:disabled { cursor: default; }
-.garden-water-button[data-watering='true'] .garden-water-drop { animation: garden-water-drop 900ms cubic-bezier(.22, 1, .36, 1); animation-play-state: var(--page-motion-play-state, paused); }
+.garden-water-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 50% 100%, light-dark(#a4e6fa70, #22789550), transparent 74%);
+  opacity: 0;
+}
 .garden-water-count { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
 .garden-water-count strong { margin-inline: 4px; color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .garden-water-note { max-width: 36em; margin: 0; padding-inline: 16px; color: var(--muted); font-size: 12px; text-align: center; line-height: 1.8; }
-@keyframes garden-water-drop { 0%, 100% { transform: translateY(0); opacity: 1; } 40% { transform: translateY(3px); opacity: .55; } }
-@media (prefers-reduced-motion: reduce) {
-  .garden-water-button[data-watering='true'] .garden-water-drop { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .garden-water-button { transition: background-color 180ms, transform 160ms; }
+  .garden-water-button:active:not(:disabled) { transform: translateY(1px); }
+  .garden-watering[data-showering='true'] .garden-water-button::before {
+    animation: garden-water-light 1.8s ease-in-out var(--page-motion-play-state, paused);
+  }
+  .garden-watering[data-showering='true'] .garden-water-drop {
+    animation: garden-water-drop 850ms ease-in-out var(--page-motion-play-state, paused);
+  }
+  .garden-watering[data-showering='true'] strong {
+    display: inline-block;
+    animation: garden-water-count 560ms ease-out var(--page-motion-play-state, paused);
+  }
+}
+@keyframes garden-water-light {
+  0% { transform: translateY(90%); opacity: 0; }
+  42% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(0); opacity: 0; }
+}
+@keyframes garden-water-drop {
+  0%, 100% { transform: translateY(0); }
+  32% { transform: translateY(-2px); }
+  68% { transform: translateY(3px); }
+}
+@keyframes garden-water-count {
+  0% { transform: translateY(3px); opacity: .6; }
+  100% { transform: translateY(0); opacity: 1; }
 }
 .tree-study-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px 24px; padding-top: 16px; }
 .tree-study-views { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
@@ -37,10 +107,16 @@
 .tree-study-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tree-study-note { margin: 16px 0 0; color: var(--muted); text-align: center; font-size: 13px; line-height: 1.8; }
 .tree-study-fallback { display: flex; align-items: center; justify-content: center; min-height: 100%; margin: 0; padding: 24px; color: var(--muted); text-align: center; font-size: 15px; line-height: 1.8; }
+@media (min-width: 1024px) and (scripting: enabled) {
+  /* The upper left of the scene stays clear even with a mature canopy. */
+  .garden-heading { position: absolute; z-index: 1; padding-block: clamp(36px, 6svh, 64px) 0; }
+  .tree-study-canvas { height: clamp(300px, min(76svh, 100svh - 196px, 55vw), 740px); }
+}
+@media (max-width: 1023px) {
+  .tree-study-renderer { mask-image: linear-gradient(to right, transparent, black 4%, black 96%, transparent); }
+}
 @media (max-width: 767px) {
-  .garden-heading { padding-block: 32px 8px; }
   .garden-heading h1 { font-size: 36px; line-height: 1.25; }
-  .tree-study-canvas { height: 430px; }
   .tree-study-controls { gap: 12px; padding-top: 8px; }
   .tree-study-controls button { padding-inline: 14px; }
   .tree-study-scrubber { flex-basis: 100%; order: 1; }

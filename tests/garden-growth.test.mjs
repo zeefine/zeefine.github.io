@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Box3, Vector3, Matrix4 } from 'three';
 import { createGardenTree } from '../src/lib/garden-tree.ts';
-import { GARDEN_REFERENCE_FRAME, GARDEN_GROWTH_STAGES } from '../src/lib/garden-growth.ts';
+import { gardenFrame, GARDEN_REFERENCE_FRAME, GARDEN_GROWTH_STAGES } from '../src/lib/garden-growth.ts';
 
 function fingerprint(tree) {
   const hash = createHash('sha256');
@@ -33,6 +33,19 @@ test('the mature stage preserves the approved tree geometry, colors and wind att
       assert.ok(Math.abs(actual - expected) < .001, 'the fixed camera matches the approved mature frame');
     }
   } finally { tree.dispose(); }
+});
+
+test('the shared frame keeps the canopy clear of the phone fade and desktop edges', () => {
+  for (const [width, height] of [[320, 300], [390, 351], [768, 691], [1024, 563], [1280, 524]]) {
+    const { left, right, halfHeight } = gardenFrame(width / height);
+    assert.ok(Math.abs((right - left) / (2 * halfHeight) - width / height) < 1e-6);
+    const fade = width < 1024 ? (right - left) * .04 : 0;
+    // Front silhouette at full growth, including the asymmetric left shoot.
+    assert.ok(left + fade < -4.95 && right - fade > 4.08);
+    const root = -GARDEN_REFERENCE_FRAME.centerY * 18 / Math.hypot(18, 3.2);
+    assert.ok(root + 7.63 < halfHeight && root - .33 > -halfHeight);
+    if (width >= 1024) assert.ok(left < -7.46 && right > 7.46, 'the entire meadow fits on desktop');
+  }
 });
 
 test('adding the medium stage preserves the existing small tree', () => {

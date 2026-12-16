@@ -1,6 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Raycaster, Vector3 } from 'three';
 import { createGardenGrass, GRASS } from '../src/lib/garden-grass.ts';
+import { createGardenFlowers } from '../src/lib/garden-flowers.ts';
+
+test('flower and clover stems meet the rendered slope without floating or sinking', () => {
+  const meadow = createGardenGrass(), flowers = createGardenFlowers();
+  try {
+    const ground = meadow.group.getObjectByName('meadow-ground');
+    const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
+    function checkRoot(x, y, z) {
+      ray.ray.origin.set(x, 2, z);
+      const [hit] = ray.intersectObject(ground);
+      assert.ok(hit && hit.point.y >= y && hit.point.y - y < .04, `unplanted stem at ${x}, ${z}`);
+    }
+    for (const cluster of flowers.group.children) {
+      for (const plant of cluster.children) checkRoot(...plant.position.toArray());
+    }
+    const { position, grassBend } = meadow.group.getObjectByName('meadow-clover').geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      if (grassBend.getX(i) === 0) checkRoot(position.getX(i), position.getY(i), position.getZ(i));
+    }
+  } finally { meadow.dispose(); flowers.dispose(); }
+});
 
 test('meadow geometry is deterministic, finite and leaves room around the trunk', () => {
   const first = createGardenGrass(), second = createGardenGrass();
@@ -33,7 +55,7 @@ test('meadow geometry is deterministic, finite and leaves room around the trunk'
 test('grass follows one clock, supports static rendering, and releases its resources', () => {
   const meadow = createGardenGrass();
   const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>' };
-  const resources = meadow.group.children.flatMap(mesh => [mesh.geometry, mesh.material]);
+  const resources = new Set(meadow.group.children.flatMap(mesh => [mesh.geometry, mesh.material]));
   let disposed = 0;
   resources.forEach(resource => resource.addEventListener('dispose', () => disposed++));
   meadow.group.children[0].material.onBeforeCompile(shader, null);
@@ -45,7 +67,7 @@ test('grass follows one clock, supports static rendering, and releases its resou
   assert.equal(shader.uniforms.grassTime.value, 3.5, 'resume does not restart wind');
   assert.equal(shader.uniforms.grassMotion.value, 1);
   meadow.dispose();
-  assert.equal(disposed, resources.length);
+  assert.equal(disposed, resources.size);
   assert.equal(meadow.group.children.length, 0);
 });
 

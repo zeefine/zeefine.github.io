@@ -2,10 +2,14 @@
 export const WATERING_SECONDS = 2.6;
 export const WATER_IMPACT_COUNT = 12;
 export const WATER_RESPONSE_SECONDS = .9;
+export const WATER_ECHO_DELAY = .22;
+export const SPLASH_SECONDS = .34;
 /** Local blade response only; independent of all ambient wind strengths. */
-export const WATER_LEAF_RESPONSE = { strength: .38, damping: 2.8, frequency: 2.4 } as const;
+export const WATER_LEAF_RESPONSE = { strength: .36, damping: 2.8, frequency: 2.4, echo: .32 } as const;
 export type WaterPoint = readonly [number, number, number];
-export type WaterDrop = { target: WaterPoint; startY: number; delay: number; duration: number };
+export type WaterDrop = {
+  target: WaterPoint; startY: number; drift: number; radius: number; delay: number; duration: number;
+};
 
 /** Pick exposed leaves, then spread the shower across the actual stage's canopy. */
 export function wateringTargets(points: readonly WaterPoint[]): WaterPoint[] {
@@ -30,20 +34,46 @@ export function wateringTargets(points: readonly WaterPoint[]): WaterPoint[] {
 }
 
 export function wateringDrops(targets: readonly WaterPoint[]): WaterDrop[] {
-  const startY = Math.max(...targets.map(point => point[1])) + .9;
-  return targets.flatMap((target, index) => [0, 1].map(pass => ({
-    target, startY, delay: index * .035 + pass * .18,
-    duration: .65 + Math.sqrt(startY - target[1]) * .15,
-  })));
+  const crown = Math.max(...targets.map(point => point[1]));
+  return targets.flatMap((target, index) => {
+    // Let the smaller bead follow the first along a slightly different arc.
+    const phase = index * 2.4;
+    const height = crown + .96 + .24 * Math.sin(phase);
+    const duration = .49 + .21 * Math.sqrt(height - target[1]);
+    const delay = index * .026 + .042 * Math.abs(Math.sin(phase));
+    return [0, 1].map(pass => ({
+      target, duration, delay: delay + pass * WATER_ECHO_DELAY,
+      startY: height - pass * .14,
+      drift: .16 * Math.sin(phase + .6) + (pass ? -.12 : .12),
+      radius: (pass ? .038 : .054) * (1 + .12 * Math.cos(phase)),
+    }));
+  });
 }
 
-/** Accelerating fall, followed by a short contraction at the leaf surface. */
+/** Accelerate and stretch in flight, then flatten against the blade. */
 export function sampleWaterDrop(drop: WaterDrop, seconds: number) {
   const age = seconds - drop.delay;
   const fraction = Math.max(0, Math.min(1, age / drop.duration));
+  const contact = Math.max(0, Math.min(1, (age - drop.duration) / .09));
   return {
+    x: drop.target[0] + drop.drift * (1 - fraction) ** 2,
     y: drop.startY + (drop.target[1] - drop.startY) * (.2 * fraction + .8 * fraction * fraction),
-    scale: age < 0 ? 0 : Math.max(0, Math.min(1, age / .08, 1 - (age - drop.duration) / .1)),
+    scale: Math.max(0, Math.min(1, age / .11, 1 - contact)),
+    stretch: (1.12 + 1.13 * fraction) * (1 - .72 * contact),
+  };
+}
+
+/** A short ballistic fan at the first impact, in the local frame of the leaf. */
+export function sampleSplash(drop: WaterDrop, seconds: number, side: number) {
+  const age = seconds - (drop.delay + drop.duration);
+  if (age < 0 || age >= SPLASH_SECONDS) return null;
+  const t = age / SPLASH_SECONDS;
+  const height = .12 + .055 * side + drop.drift * .1;
+  return {
+    x: drop.target[0] + (side * .32 + drop.drift * .3) * t,
+    y: drop.target[1] + 4 * height * t * (1 - t) - .09 * t,
+    z: drop.target[2] + t * .18,
+    radius: drop.radius * .56 * Math.min(1, t * 8) * (1 - t * t),
   };
 }
 

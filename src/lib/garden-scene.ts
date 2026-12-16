@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { createGardenTree } from './garden-tree';
 import { createGardenGrass } from './garden-grass';
 import { createGardenFlowers } from './garden-flowers';
+import { createGardenPollen } from './garden-pollen';
 import { createGardenMotion, createGardenWindClock } from './garden-motion';
-import { GARDEN_REFERENCE_FRAME, type GardenGrowthStage } from './garden-growth';
+import { gardenFrame, GARDEN_REFERENCE_FRAME, type GardenGrowthStage } from './garden-growth';
 import { createWaterDrops } from './garden-water-drops';
 import { createWateringClock, wateringDrops } from './garden-watering-motion';
 import { createGrowthClock, growthTransitionSeconds } from './garden-growth-transition';
@@ -27,7 +28,8 @@ export interface GardenScene {
 
 /** A self-contained renderer, loaded only when the tree enters the viewport. */
 export function createGardenScene(host: HTMLElement, onError: () => void, onWindTime?: (seconds: number) => void,
-  initialStage: GardenGrowthStage = 'growing', onGrowthChange?: (growing: boolean) => void): GardenScene {
+  initialStage: GardenGrowthStage = 'growing', onGrowthChange?: (growing: boolean) => void,
+  onShowerChange?: (active: boolean) => void): GardenScene {
   let disposed = false;
   let initializing = true;
   let frame = 0;
@@ -64,10 +66,8 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
   try {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
     cleanups.push(() => renderer.domElement.remove(), () => renderer.dispose());
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setClearColor(0x000000, 0);
@@ -85,6 +85,9 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     const flowers = createGardenFlowers();
     scene.add(flowers.group);
     cleanups.push(() => flowers.dispose());
+    const pollen = createGardenPollen();
+    scene.add(pollen.points);
+    cleanups.push(() => pollen.dispose());
     let waterDrops = createWaterDrops(tree.wateringTargets);
     scene.add(waterDrops.mesh);
     cleanups.push(() => waterDrops.dispose());
@@ -106,12 +109,13 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
       tree.setWateringTargets(targets);
     }
     function stopWatering() {
+      if (!watering.active) return;
       watering.stop();
       waterDrops.update(-1);
       tree.setWateringTime(-1);
+      onShowerChange?.(false);
     }
     // Keep the mature frame across stages so actual structural growth stays visible.
-    const size = new THREE.Vector3(GARDEN_REFERENCE_FRAME.width, GARDEN_REFERENCE_FRAME.height, GARDEN_REFERENCE_FRAME.depth);
     const center = new THREE.Vector3(0, GARDEN_REFERENCE_FRAME.centerY, 0);
     const camera = new THREE.OrthographicCamera(-5, 5, 4, -4, .1, 100);
     // A slight downward view reveals the meadow while retaining the front silhouette.
@@ -119,24 +123,26 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     camera.position.set(0, center.y + gardenCameraLift, 18);
     camera.lookAt(0, center.y, 0);
 
-    const sky = new THREE.HemisphereLight(0xf5f7e7, 0x566150, 0.85);
-    const sunlight = new THREE.DirectionalLight(0xf4f7e6, 3.2);
-    cleanups.push(() => sunlight.shadow.map?.dispose());
-    sunlight.position.set(-6, 10, 8);
+    const sky = new THREE.HemisphereLight(0xe4f3ff, 0x92aa81);
+    const sunlight = new THREE.DirectionalLight(0xffefce);
+    cleanups.push(() => sunlight.shadow.dispose());
+    // A shallow depth offset keeps the moving leaf shadows on the narrow meadow.
+    sunlight.position.set(-5.8, 12, 2.3);
     sunlight.target.position.set(0, 3, 0);
     sunlight.castShadow = true;
     sunlight.shadow.mapSize.set(2048, 2048);
     Object.assign(sunlight.shadow.camera, { left: -7, right: 7, top: 8, bottom: -7, near: .1, far: 30 });
-    sunlight.shadow.bias = -.0002;
-    sunlight.shadow.normalBias = .035;
-    sunlight.shadow.radius = 2;
-    const rim = new THREE.DirectionalLight(0xc9dec0, 0.3);
-    rim.position.set(4, 7, -5);
+    sunlight.shadow.bias = -.00035;
+    sunlight.shadow.normalBias = .009;
+    sunlight.shadow.radius = 3.5;
+    sunlight.shadow.intensity = .88;
+    const rim = new THREE.DirectionalLight(0xc2e6ff);
+    rim.position.set(5, 4, -6);
     scene.add(sky, sunlight, sunlight.target, rim);
 
     const groundGeometry = new THREE.PlaneGeometry(30, 30);
     cleanups.push(() => groundGeometry.dispose());
-    const groundMaterial = new THREE.ShadowMaterial({ color: 0x354731, opacity: .07 });
+    const groundMaterial = new THREE.ShadowMaterial({ color: 0x314d40, depthWrite: false });
     cleanups.push(() => groundMaterial.dispose());
     const ground = new THREE.Mesh(groundGeometry, groundMaterial);
     ground.rotation.x = -Math.PI / 2;
@@ -197,14 +203,16 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
           }
         }
         if (watering.active) {
-          watering.advance(delta);
+          watering.advance(Math.min(delta, .1));
           waterDrops.update(watering.seconds);
           tree.setWateringTime(watering.seconds);
+          if (!watering.active) onShowerChange?.(false);
         }
         if (windPlaying()) {
           tree.updateMotion(windClock.tick(now));
           meadow.update(windClock.seconds);
           flowers.update(windClock.seconds);
+          pollen.update(windClock.seconds);
           // The development timeline needs only four updates per second.
           if (import.meta.env.DEV && onWindTime && now - lastWindNotice >= 250) {
             lastWindNotice = now;
@@ -230,6 +238,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
       tree.setWindTravel(windTravel);
       meadow.setMotion(!reduced.matches);
       flowers.setMotion(!reduced.matches);
+      pollen.points.visible = study === 'tree' && !reduced.matches;
       if (!motionAllowed()) {
         // Never queue a shower to play later when motion is re-enabled.
         stopWatering();
@@ -245,19 +254,22 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     const resize = guard(() => {
       const { width, height } = host.getBoundingClientRect();
       if (width <= 0 || height <= 0) return;
-      renderer.setSize(width, height);
+      const pixelRatio = Math.min(window.devicePixelRatio, 1.75);
+      renderer.setDrawingBufferSize(width, height, pixelRatio);
+      pollen.resize(width, pixelRatio);
       const aspect = width / height;
       // Leave some breathing room around the canopy and keep every view in frame.
       const twigBounds = study === 'twig' && twigStudy ? new THREE.Box3().setFromObject(twigStudy.group) : undefined;
       const twigSize = twigBounds?.getSize(new THREE.Vector3());
       const focus = twigBounds?.getCenter(new THREE.Vector3()) ?? (study === 'leaf' ? new THREE.Vector3(0, .5, 0) : center);
+      const framing = gardenFrame(aspect);
       const halfHeight = twigSize ? Math.max(twigSize.y * .65, twigSize.x * .65 / aspect, .25)
         : study === 'leaf' ? Math.max(.65, .4 / aspect)
-        : Math.max(size.y * .56, Math.max(size.x, size.z) * .58 / aspect);
+        : framing.halfHeight;
       camera.position.set(study === 'twig' ? focus.x : 0, focus.y + (study === 'tree' ? gardenCameraLift : .025), study === 'twig' ? focus.z + 18 : 18);
       camera.lookAt(study === 'twig' ? focus.x : 0, focus.y, study === 'twig' ? focus.z : 0);
-      camera.left = -halfHeight * aspect;
-      camera.right = halfHeight * aspect;
+      camera.left = study === 'tree' ? framing.left : -halfHeight * aspect;
+      camera.right = study === 'tree' ? framing.right : halfHeight * aspect;
       camera.top = halfHeight;
       camera.bottom = -halfHeight;
       camera.updateProjectionMatrix();
@@ -266,10 +278,13 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     const theme = guard(() => {
       const explicit = document.documentElement.dataset.theme;
       const dark = explicit === 'dark' || (!explicit && systemDark.matches);
-      renderer.toneMappingExposure = dark ? 0.98 : 1.05;
-      sky.intensity = dark ? 0.7 : 0.85;
-      sunlight.intensity = dark ? 2.8 : 3.2;
-      groundMaterial.opacity = dark ? .12 : .07;
+      renderer.toneMappingExposure = dark ? .94 : 1.08;
+      sky.intensity = dark ? .78 : 1.04;
+      sunlight.color.setHex(dark ? 0xe1edff : 0xffefce);
+      sunlight.intensity = dark ? 2.55 : 4.15;
+      rim.intensity = dark ? .68 : .52;
+      groundMaterial.opacity = dark ? .14 : .11;
+      pollen.setDark(dark);
       sync();
     });
     const resizeObserver = new ResizeObserver(resize);
@@ -312,6 +327,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
         if (growth && growth.clock.seconds > 0) return;
         if (!growth && dropTargets !== tree.wateringTargets) replaceDrops(tree.wateringTargets);
         watering.start();
+        onShowerChange?.(true);
         waterDrops.mesh.rotation.y = motion.rotation;
         waterDrops.update(0);
         tree.setWateringTime(0);
@@ -371,6 +387,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
         tree.updateMotion(windClock.seconds);
         meadow.update(windClock.seconds);
         flowers.update(windClock.seconds);
+        pollen.update(windClock.seconds);
         sync();
       },
       setStudy(mode) {

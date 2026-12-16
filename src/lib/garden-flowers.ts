@@ -2,28 +2,54 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import { createFlowerHead, type FlowerKind } from './garden-flower-geometry.ts';
-type FlowerPlacement = { x: number; z: number; height: number };
-// Five uneven islands, kept clear of the trunk and below the lower branches.
-export const FLOWER_CLUSTERS: readonly {
-  x: number; z: number; seed: number; kinds: readonly FlowerKind[];
-  layout?: readonly FlowerPlacement[];
-}[] = [
-  { x: -4.1, z: .3, seed: 4816, kinds: ['blue', 'ivory', 'blue', 'pink'] },
-  { x: -2.6, z: .85, seed: 553837820, kinds: ['pink', 'blue', 'blue', 'ivory', 'ivory', 'pink', 'blue'],
-    // Two pink accents frame a loose mix of smaller flowers. Uneven gaps,
-    // heights and depth avoid both overlapping heads and a repeated border.
-    layout: [
-      { x: -.63, z: .1, height: .78 },
-      { x: -.04, z: -.3, height: .91 },
-      { x: -.31, z: .37, height: .62 },
-      { x: .38, z: -.4, height: 1.09 },
-      { x: .92, z: .32, height: .73 },
-      { x: 1.38, z: -.5, height: .98 },
-      { x: .71, z: .43, height: .58 },
-    ] },
-  { x: 1.25, z: .65, seed: 791697981, kinds: ['ivory', 'blue', 'pink', 'blue'] },
-  { x: 3, z: .15, seed: 2671743385, kinds: ['blue', 'ivory', 'blue', 'pink', 'blue', 'ivory'] },
-  { x: 4.55, z: .65, seed: 2448711613, kinds: ['pink', 'blue', 'pink', 'ivory', 'blue'] },
+import { groundHeight } from './garden-grass.ts';
+
+// Place heads in the front view. Stems grow out of the slope and curve towards
+// these X coordinates, so varying the lean never closes a gap between flowers.
+type FlowerPlacement = readonly [
+  kind: FlowerKind, x: number, z: number, height: number, scale: number, stage?: 'bud',
+];
+
+export const FLOWER_CLUSTERS: readonly { seed: number; flowers: readonly FlowerPlacement[] }[] = [
+  // A cool, loose spray on the high bank.
+  { seed: 4816, flowers: [
+    ['blue', -5.74, .68, .65, .83],
+    ['blue', -4.99, .35, .84, 1.05],
+    ['blue', -4.77, .98, .68, .96],
+    ['ivory', -4.55, .28, .94, 1.06],
+    ['pink', -4.21, .62, .84, .91, 'bud'],
+  ] },
+  // The tallest pink bloom sits outside the tips of the lowest branches.
+  { seed: 553837820, flowers: [
+    ['pink', -3.65, .66, 1.01, 1.1],
+    ['ivory', -3.28, 1.14, .78, .86],
+    ['blue', -2.99, .51, .87, 1.07],
+    ['blue', -2.69, 1.05, .69, .94],
+    ['blue', -2.39, .91, .66, 1, 'bud'],
+  ] },
+  // Leave open grass on both sides of the trunk.
+  { seed: 791697981, flowers: [
+    ['blue', -1.48, 1.18, .71, .82],
+    ['pink', -1.09, .8, .83, .8],
+    ['ivory', -.74, 1.07, .64, .82, 'bud'],
+  ] },
+  { seed: 2671743385, flowers: [
+    ['blue', .86, .82, .76, .89],
+    ['ivory', 1.24, .98, .76, .91],
+    ['blue', 1.59, 1.17, .66, .84, 'bud'],
+    ['pink', 2, .88, .79, .93],
+    ['blue', 2.48, 1.21, .71, .96],
+    ['blue', 2.77, .37, .8, 1.04],
+    ['ivory', 3.18, .21, .88, 1.04],
+  ] },
+  { seed: 2448711613, flowers: [
+    ['pink', 3.82, .81, .8, .82, 'bud'],
+    ['blue', 4.08, 1.04, .65, 1.02],
+    ['pink', 4.2, .38, 1.07, 1.03],
+    ['ivory', 4.48, 1.03, .72, .94],
+    ['blue', 4.7, .36, .9, .84],
+    ['blue', 5.24, .71, .62, .84],
+  ] },
 ];
 
 function randomSource(seed: number) {
@@ -35,13 +61,12 @@ export function createGardenFlowers() {
   group.name = 'garden-flowers';
   const time = { value: 0 }, strength = { value: 1 };
   const geometries: THREE.BufferGeometry[] = [];
-  const stemMaterial = new THREE.MeshStandardMaterial({ color: '#7b926c', roughness: .8, side: THREE.DoubleSide });
+  const stemMaterial = new THREE.MeshStandardMaterial({ color: '#839b62', emissive: '#323d22', roughness: .8, side: THREE.DoubleSide });
   const centerMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .82 });
   const petalMaterial = new THREE.MeshPhysicalMaterial({ vertexColors: true, side: THREE.DoubleSide,
     transparent: true, opacity: 1, depthWrite: false, roughness: .72, metalness: 0,
     clearcoat: .04, clearcoatRoughness: .85, sheen: .2, sheenColor: '#f5e7e7' });
-  const pinkPetalMaterial = petalMaterial.clone();
-  const materials = [stemMaterial, centerMaterial, petalMaterial, pinkPetalMaterial];
+  const materials = [stemMaterial, centerMaterial, petalMaterial];
   // All parts of one plant share a smooth bend. The head follows the stem tip,
   // without rotating the flower group or restarting the tree's wind clock.
   for (const material of materials) {
@@ -67,10 +92,8 @@ export function createGardenFlowers() {
         transformed.x += bend;
         transformed.z += bend * 0.3;
       `);
-      if (material === pinkPetalMaterial) {
-        // Folded buds and downward-facing petals miss the key light. A small
-        // color-preserving diffuse floor lifts only their unlit areas; already
-        // lit pink petals, other flowers and scene lighting remain unchanged.
+      if (material === petalMaterial) {
+        // Keep folds and nodding blooms translucent in shade without washing out lit petals.
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
           #include <lights_fragment_end>
           vec3 petalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
@@ -78,7 +101,7 @@ export function createGardenFlowers() {
         `);
       }
     };
-    material.customProgramCacheKey = () => material === pinkPetalMaterial ? 'garden-flowers-v3-pink-fill' : 'garden-flowers-v2';
+    material.customProgramCacheKey = () => material === petalMaterial ? 'garden-petals-fill' : 'garden-flowers-v2';
   }
   function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, height: number, phase: number, amplitude: number, rigidHead = false) {
     const positions = geometry.getAttribute('position');
@@ -96,37 +119,42 @@ export function createGardenFlowers() {
   }
 
   FLOWER_CLUSTERS.forEach((cluster, clusterIndex) => {
-    // Independent seeds keep the other clusters stable when one mix changes.
-    const random = randomSource(cluster.seed);
     const island = new THREE.Group();
     island.name = `flower-cluster-${clusterIndex + 1}`;
     group.add(island);
-    cluster.kinds.forEach((kind, index) => {
-      const bud = index === cluster.kinds.length - 1;
-      const placement = cluster.layout?.[index];
-      // Placement overrides don't change the random sequence within this cluster.
-      const generatedHeight = (kind === 'pink' ? .85 : kind === 'ivory' ? 1.02 : .67) * (.85 + random() * .3);
-      const height = placement?.height ?? generatedHeight;
-      const radius = (kind === 'pink' ? .25 : kind === 'ivory' ? .19 : .14) * (bud ? .65 : 1) * (.9 + random() * .2);
-      const angle = index * 2.39996 + clusterIndex;
-      const spread = Math.sqrt((index + .5) / cluster.kinds.length) * .62;
+    cluster.flowers.forEach(([kind, headX, z, height, scale, stage], index) => {
+      // Each stem has its own seed so a change to one flower stays local.
+      const random = randomSource(cluster.seed + index * 7919);
+      const bud = stage === 'bud';
+      const radius = (kind === 'pink' ? .25 : kind === 'ivory' ? .18 : .155) * (bud ? .65 : 1) * scale;
       const plant = new THREE.Group();
       plant.name = `${kind}-${bud ? 'bud' : 'flower'}`;
-      plant.position.set(cluster.x + (placement?.x ?? Math.cos(angle) * spread), .025,
-        cluster.z + (placement?.z ?? Math.sin(angle) * spread * .45));
+      const lean = (random() - .5) * .32;
+      const x = headX - lean;
+      plant.position.set(x, groundHeight(x, z) - .018, z);
       island.add(plant);
-      const lean = (random() - .5) * .24;
-      const phase = cluster.x * .55 + index * .75;
+      const phase = headX * .55 + index * .75;
       const amplitude = kind === 'pink' ? .024 : .035;
       const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(), new THREE.Vector3(-lean * .25, height * .45, .025), new THREE.Vector3(lean, height, 0)]);
-      const stemParts: THREE.BufferGeometry[] = [new THREE.TubeGeometry(curve, 10, .009, 5, false)];
-      for (let leaf = 0; leaf < 3; leaf++) {
-        const t = .23 + leaf * .19, side = leaf % 2 ? 1 : -1;
+      const stemParts: THREE.BufferGeometry[] = [new THREE.TubeGeometry(curve, 10, .008, 5, false)];
+      const foliage = randomSource(cluster.seed + 37 * index);
+      for (let leaf = 0; leaf < (bud ? 2 : 3); leaf++) {
+        const t = .26 + leaf * .17 + foliage() * .09, side = (leaf + index) % 2 ? 1 : -1;
         const base = curve.getPoint(t);
-        const leafGeometry = new THREE.SphereGeometry(1, 6, 4);
-        leafGeometry.scale(.14, .012, .042);
-        leafGeometry.rotateZ(side * .55);
-        leafGeometry.translate(base.x + side * .11, base.y + .045, base.z);
+        const length = (.21 - leaf * .026) * (.78 + foliage() * .39);
+        const leafGeometry = new THREE.PlaneGeometry(1, 1, 2, 5);
+        const points = leafGeometry.getAttribute('position');
+        for (let i = 0; i < points.count; i++) {
+          const along = points.getY(i) + .5, across = points.getX(i);
+          const arch = Math.sin(Math.PI * along);
+          const width = length * .29 * arch * across;
+          points.setXYZ(i, side * length * along + width * .5,
+            length * (.48 * along + .21 * arch) - side * width, .05 * along + Math.abs(width) * .6);
+        }
+        leafGeometry.computeVertexNormals();
+        leafGeometry.rotateZ((foliage() - .35) * side);
+        leafGeometry.rotateY((foliage() - .5) * 1.7);
+        leafGeometry.translate(base.x, base.y, base.z);
         stemParts.push(leafGeometry);
       }
       const stem = mergeGeometries(stemParts);
@@ -135,14 +163,14 @@ export function createGardenFlowers() {
       plant.add(mesh(stem, stemMaterial, height, phase, amplitude));
       const { petals, center } = createFlowerHead(kind, radius, bud, random);
       const nodding = !bud && (index + clusterIndex) % 7 === 4;
-      const tilt = nodding ? 1.58 + random() * .18 : .78 + random() * .48;
+      const tilt = bud ? .17 + random() * .32 : nodding ? 1.58 + random() * .18 : .72 + random() * .58;
       const pose = new THREE.Matrix4().makeRotationFromEuler(
         new THREE.Euler(tilt, (random() - .5) * .7, (random() - .5) * .75, 'YXZ'));
       pose.setPosition(lean, height, 0);
       // Rotate the center and petals together, then translate the entire head
       // with the stem tip. A tilted face must not leave its pollen behind.
       petals.applyMatrix4(pose);
-      plant.add(mesh(petals, kind === 'pink' ? pinkPetalMaterial : petalMaterial, height, phase, amplitude, true));
+      plant.add(mesh(petals, petalMaterial, height, phase, amplitude, true));
       if (center) {
         center.applyMatrix4(pose);
         plant.add(mesh(center, centerMaterial, height, phase, amplitude, true));

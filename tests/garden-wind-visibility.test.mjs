@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createGardenTree } from '../src/lib/garden-tree.ts';
+import { gardenFrame, GARDEN_REFERENCE_FRAME } from '../src/lib/garden-growth.ts';
 import { branchFlex } from '../src/lib/garden-branch-motion.ts';
 import { twigWave } from '../src/lib/garden-twig-motion.ts';
 import { windEnvelope } from '../src/lib/garden-wind-field.ts';
@@ -10,13 +11,12 @@ test('whole-tree leaf motion is visible at the normal desktop scale without exce
   const tree = createGardenTree();
   try {
     const [wood, leaves] = tree.group.children;
-    const bounds = new THREE.Box3().setFromObject(tree.group);
-    const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
-    // The regular 1280 × 720 page has a 1120 × 468 canvas. Match its camera fit.
-    const width = 1120, height = 468, aspect = width / height;
-    const halfHeight = Math.max(size.y * .56, Math.max(size.x, size.z) * .58 / aspect);
-    const camera = new THREE.OrthographicCamera(-halfHeight * aspect, halfHeight * aspect, halfHeight, -halfHeight, .1, 100);
-    camera.position.set(0, center.y + 3.2, 18); camera.lookAt(0, center.y, 0); camera.updateMatrixWorld();
+    // Match the normal 1280 × 720 desktop view.
+    const width = 1280, height = 524;
+    const { halfHeight, left, right } = gardenFrame(width / height);
+    const { centerY } = GARDEN_REFERENCE_FRAME;
+    const camera = new THREE.OrthographicCamera(left, right, halfHeight, -halfHeight, .1, 100);
+    camera.position.set(0, centerY + 3.2, 18); camera.lookAt(0, centerY, 0); camera.updateMatrixWorld();
     const g = leaves.geometry, branch = g.getAttribute('branchBend'), shape = g.getAttribute('branchShape');
     const twig = g.getAttribute('twigBend'), twigShape = g.getAttribute('twigShape');
     const phase = g.getAttribute('windPhase'), blade = g.getAttribute('leafBladeVariation');
