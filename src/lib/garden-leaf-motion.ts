@@ -27,20 +27,18 @@ export function createLeafMotion(time = { value: 0 }, travel = { value: 1 }, tar
   const edgeStrength = { value: 0 };
   const bladeStrength = { value: 0 };
   const waterTime = { value: -1 };
-  const drops = wateringDrops(targets);
-  const impacts = { value: Array.from({ length: WATER_IMPACT_COUNT }, (_, index) => {
-    const drop = drops[index * 2];
-    return drop ? new Vector4(...drop.target, drop.delay + drop.duration) : new Vector4(0, 0, 0, 999);
-  }) };
+  const impacts = { value: Array.from({ length: WATER_IMPACT_COUNT }, () => new Vector4()) };
+  function setWateringTargets(points: readonly WaterPoint[]) {
+    const drops = wateringDrops(points);
+    impacts.value.forEach((impact, index) => {
+      const drop = drops[index * 2];
+      if (drop) impact.set(...drop.target, drop.delay + drop.duration);
+      else impact.set(0, 0, 0, 999);
+    });
+  }
+  setWateringTargets(targets);
   return {
-    setWateringTargets(targets: readonly WaterPoint[]) {
-      const drops = wateringDrops(targets);
-      impacts.value.forEach((impact, index) => {
-        const drop = drops[index * 2];
-        if (drop) impact.set(...drop.target, drop.delay + drop.duration);
-        else impact.set(0, 0, 0, 999);
-      });
-    },
+    setWateringTargets,
     setTime(seconds: number) { time.value = Number.isFinite(seconds) ? ((seconds % 8) + 8) % 8 : 0; },
     setWateringTime(seconds: number) {
       waterTime.value = Number.isFinite(seconds) && seconds >= 0 && seconds < WATERING_SECONDS ? seconds : -1;

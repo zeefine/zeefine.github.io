@@ -208,7 +208,7 @@ export function createGardenGrass() {
   geometry.computeBoundingSphere();
   geometry.boundingSphere!.radius += .15;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide,
-    roughness: .9, emissive: '#70885a', emissiveIntensity: .11 });
+    roughness: .9, emissiveIntensity: .11 });
   const time = { value: 0 }, enabled = { value: 1 };
   material.onBeforeCompile = shader => {
     shader.uniforms.grassTime = time;
@@ -281,14 +281,16 @@ export function createGardenGrass() {
   clover.name = 'meadow-clover';
   clover.receiveShadow = true;
   group.add(clover);
+  function setDark(dark: boolean) {
+    // Keep the baked tip gradients, but let the meadow recede under the tree.
+    material.color.setHex(dark ? 0x96acdc : 0xf6f6f1);
+    material.emissive.setHex(dark ? 0x263952 : 0x62795a);
+    soilMaterial.color.setHex(dark ? 0x6f849f : 0xeaeee4);
+  }
+  setDark(false);
   return {
     group,
-    setDark(dark: boolean) {
-      // Keep the baked tip gradients, but let the meadow recede under the tree.
-      material.color.setHex(dark ? 0x9abbdc : 0xffffff);
-      material.emissive.setHex(dark ? 0x244752 : 0x70885a);
-      soilMaterial.color.setHex(dark ? 0x6999aa : 0xffffff);
-    },
+    setDark,
     update(seconds: number) { time.value = seconds; },
     setMotion(active: boolean) { enabled.value = active ? 1 : 0; },
     dispose() {

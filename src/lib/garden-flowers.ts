@@ -103,7 +103,7 @@ export function createGardenFlowers() {
     };
     material.customProgramCacheKey = () => material === petalMaterial ? 'garden-petals-fill' : 'garden-flowers-v2';
   }
-  function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, height: number, phase: number, amplitude: number, rigidHead = false) {
+  function bendGeometry(geometry: THREE.BufferGeometry, height: number, phase: number, amplitude: number, rigidHead = false) {
     const positions = geometry.getAttribute('position');
     const bend: number[] = [];
     for (let i = 0; i < positions.count; i++) {
@@ -112,6 +112,15 @@ export function createGardenFlowers() {
       bend.push(rigidHead ? 1 : t * t * (3 - 2 * t), rigidHead ? 0 : 6 * t * (1 - t) / height, phase, amplitude);
     }
     geometry.setAttribute('flowerBend', new THREE.Float32BufferAttribute(bend, 4));
+    return geometry;
+  }
+
+  // The heads don't overlap in the fixed front view. Batch within a cluster
+  // so the transparent petals still sort locally against the low branches.
+  function batch(parts: THREE.BufferGeometry[], material: THREE.Material) {
+    const geometry = mergeGeometries(parts);
+    parts.forEach(part => part.dispose());
+    if (!geometry) throw new Error('Cannot batch flower cluster');
     geometry.computeBoundingSphere();
     geometry.boundingSphere!.radius += .06;
     geometries.push(geometry);
@@ -122,17 +131,17 @@ export function createGardenFlowers() {
     const island = new THREE.Group();
     island.name = `flower-cluster-${clusterIndex + 1}`;
     group.add(island);
+    const stems: THREE.BufferGeometry[] = [];
+    const blooms: THREE.BufferGeometry[] = [];
+    const centers: THREE.BufferGeometry[] = [];
     cluster.flowers.forEach(([kind, headX, z, height, scale, stage], index) => {
       // Each stem has its own seed so a change to one flower stays local.
       const random = randomSource(cluster.seed + index * 7919);
       const bud = stage === 'bud';
       const radius = (kind === 'pink' ? .25 : kind === 'ivory' ? .18 : .155) * (bud ? .65 : 1) * scale;
-      const plant = new THREE.Group();
-      plant.name = `${kind}-${bud ? 'bud' : 'flower'}`;
       const lean = (random() - .5) * .32;
       const x = headX - lean;
-      plant.position.set(x, groundHeight(x, z) - .018, z);
-      island.add(plant);
+      const y = groundHeight(x, z) - .018;
       const phase = headX * .55 + index * .75;
       const amplitude = kind === 'pink' ? .024 : .035;
       const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(), new THREE.Vector3(-lean * .25, height * .45, .025), new THREE.Vector3(lean, height, 0)]);
@@ -160,22 +169,25 @@ export function createGardenFlowers() {
       const stem = mergeGeometries(stemParts);
       stemParts.forEach(part => part.dispose());
       if (!stem) throw new Error('Cannot assemble flower stems');
-      plant.add(mesh(stem, stemMaterial, height, phase, amplitude));
+      // Compute wind weights in stem-local space before baking the root offset.
+      stems.push(bendGeometry(stem, height, phase, amplitude).translate(x, y, z));
       const { petals, center } = createFlowerHead(kind, radius, bud, random);
       const nodding = !bud && (index + clusterIndex) % 7 === 4;
       const tilt = bud ? .17 + random() * .32 : nodding ? 1.58 + random() * .18 : .72 + random() * .58;
       const pose = new THREE.Matrix4().makeRotationFromEuler(
         new THREE.Euler(tilt, (random() - .5) * .7, (random() - .5) * .75, 'YXZ'));
-      pose.setPosition(lean, height, 0);
+      pose.setPosition(headX, y + height, z);
       // Rotate the center and petals together, then translate the entire head
       // with the stem tip. A tilted face must not leave its pollen behind.
       petals.applyMatrix4(pose);
-      plant.add(mesh(petals, petalMaterial, height, phase, amplitude, true));
+      blooms.push(bendGeometry(petals, height, phase, amplitude, true));
       if (center) {
         center.applyMatrix4(pose);
-        plant.add(mesh(center, centerMaterial, height, phase, amplitude, true));
+        centers.push(bendGeometry(center, height, phase, amplitude, true));
       }
     });
+    island.add(batch(stems, stemMaterial), batch(blooms, petalMaterial));
+    if (centers.length) island.add(batch(centers, centerMaterial));
   });
   return {
     group,

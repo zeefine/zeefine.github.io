@@ -43,8 +43,11 @@ export function createWaterDrops(targets: readonly WaterPoint[]) {
     pose.updateMatrix();
     mesh.setMatrixAt(mesh.count++, pose.matrix);
   }
+  const impacts = drops.map(drop => drop.delay + drop.duration);
   return {
     mesh,
+    firstImpact: impacts.length ? Math.min(...impacts) : 0,
+    lastImpact: Math.max(0, ...impacts),
     update(seconds: number) {
       mesh.count = 0;
       if (seconds >= 0) {

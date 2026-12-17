@@ -4,9 +4,10 @@ import { createGardenGrass } from './garden-grass';
 import { createGardenFlowers } from './garden-flowers';
 import { createGardenPollen } from './garden-pollen';
 import { createGardenMotion, createGardenWindClock } from './garden-motion';
+import { createGardenFrameGate, gardenResolution } from './garden-rendering';
 import { gardenFrame, GARDEN_REFERENCE_FRAME, type GardenGrowthStage } from './garden-growth';
 import { createWaterDrops } from './garden-water-drops';
-import { createWateringClock, wateringDrops } from './garden-watering-motion';
+import { createWateringClock } from './garden-watering-motion';
 import { createGrowthClock, growthTransitionSeconds } from './garden-growth-transition';
 
 export type GardenStudy = 'tree' | 'leaf' | 'twig';
@@ -110,19 +111,22 @@ export function createGardenScene(host: HTMLElement, {
       growth = undefined;
       onGrowthChange?.(false);
     }
-    function replaceDrops(targets: typeof dropTargets) {
-      waterDrops.dispose();
-      dropTargets = targets;
-      waterDrops = createWaterDrops(targets);
-      scene.add(waterDrops.mesh);
-      tree.setWateringTargets(targets);
+    function setDropTargets(targets: typeof dropTargets, canopy: typeof tree) {
+      if (dropTargets !== targets) {
+        waterDrops.dispose();
+        dropTargets = targets;
+        waterDrops = createWaterDrops(targets);
+        scene.add(waterDrops.mesh);
+      }
+      // A new tree can inherit the previous canopy's shower while it grows.
+      canopy.setWateringTargets(targets);
     }
     function stopWatering() {
       if (!watering.active) return;
+      if (watering.falling) onShowerChange?.(false);
       watering.stop();
       waterDrops.update(-1);
       tree.setWateringTime(-1);
-      onShowerChange?.(false);
     }
     // Keep the mature frame across stages so actual structural growth stays visible.
     const center = new THREE.Vector3(0, GARDEN_REFERENCE_FRAME.centerY, 0);
@@ -139,11 +143,9 @@ export function createGardenScene(host: HTMLElement, {
     sunlight.position.set(-5.8, 12, 2.3);
     sunlight.target.position.set(0, 3, 0);
     sunlight.castShadow = true;
-    sunlight.shadow.mapSize.set(2048, 2048);
     Object.assign(sunlight.shadow.camera, { left: -7, right: 7, top: 8, bottom: -7, near: .1, far: 30 });
     sunlight.shadow.bias = -.00035;
     sunlight.shadow.normalBias = .009;
-    sunlight.shadow.radius = 3.5;
     sunlight.shadow.intensity = .88;
     const rim = new THREE.DirectionalLight(0xc2e6ff);
     rim.position.set(5, 4, -6);
@@ -161,6 +163,7 @@ export function createGardenScene(host: HTMLElement, {
 
     const motion = createGardenMotion();
     const windClock = createGardenWindClock();
+    const frameGate = createGardenFrameGate();
     let lastTime: number | null = null;
     let windPaused = false;
     let lastWindNotice = -Infinity;
@@ -184,8 +187,8 @@ export function createGardenScene(host: HTMLElement, {
     let dark = false;
     const motionControl = document.querySelector('.motion-control');
     // Use the shared control's rendered state; it also works when storage is blocked.
-    const manuallyPaused = () => motionControl?.querySelector<HTMLElement>('[data-motion-icon="play"]')?.hidden === false;
-    const motionAllowed = () => !reduced.matches && !manuallyPaused();
+    const playIcon = motionControl?.querySelector<HTMLElement>('[data-motion-icon="play"]');
+    const motionAllowed = () => !reduced.matches && playIcon?.hidden !== false;
     const hasWind = () => study === 'tree' || leafEdges || leafBlades || (twigs && study !== 'leaf');
     const windPlaying = () => hasWind() && !windPaused;
     const shouldAnimate = () => motionAllowed() && (windPlaying() || motion.turning || watering.active || !!growth);
@@ -205,24 +208,31 @@ export function createGardenScene(host: HTMLElement, {
     const tick: FrameRequestCallback = guard((now: number) => {
       frame = 0;
       if (document.hidden || !visible) return;
+      if (!frameGate.due(now, motion.turning || watering.active || !!growth)) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       const delta = lastTime === null ? 0 : (now - lastTime) / 1000;
       lastTime = now;
       if (motionAllowed()) {
         const changingView = motion.turning;
         motion.advance(delta);
         if (growth) {
+          const previousTime = growth.clock.seconds;
           growth.clock.advance(delta);
-          growth.transition.update(growth.clock.seconds);
+          // The starting pose was already drawn while the drops were falling.
+          if (growth.clock.seconds !== previousTime) growth.transition.update(growth.clock.seconds);
           if (!growth.clock.active) {
             growth = undefined;
             onGrowthChange?.(false);
           }
         }
         if (watering.active) {
+          const falling = watering.falling;
           watering.advance(Math.min(delta, .1));
           waterDrops.update(watering.seconds);
           tree.setWateringTime(watering.seconds);
-          if (!watering.active) onShowerChange?.(false);
+          if (falling && !watering.falling) onShowerChange?.(false);
         }
         if (windPlaying()) {
           tree.updateMotion(windClock.tick(now));
@@ -246,6 +256,7 @@ export function createGardenScene(host: HTMLElement, {
       cancelAnimationFrame(frame);
       frame = 0;
       lastTime = null;
+      frameGate.reset();
       windClock.suspend();
       if (import.meta.env.DEV) onWindTime?.(windClock.seconds);
       tree.setLeafEdges(leafEdges && !reduced.matches);
@@ -267,12 +278,25 @@ export function createGardenScene(host: HTMLElement, {
         if (!disposed && shouldAnimate()) frame = requestAnimationFrame(tick);
       }
     });
-    const resize = guard(() => {
+    const viewport = new THREE.Vector2();
+    const resize = guard((forceProjection = false) => {
       const { width, height } = host.getBoundingClientRect();
       if (width <= 0 || height <= 0) return;
-      const pixelRatio = Math.min(window.devicePixelRatio, 1.75);
-      renderer.setDrawingBufferSize(width, height, pixelRatio);
-      pollen.resize(width, pixelRatio);
+      const { pixelRatio, shadowSize, shadowRadius } = gardenResolution(width, height, window.devicePixelRatio);
+      const size = renderer.getSize(viewport);
+      const changed = !sized || width !== size.x || height !== size.y || pixelRatio !== renderer.getPixelRatio();
+      if (!changed && !forceProjection) return;
+      if (changed) {
+        renderer.setDrawingBufferSize(width, height, pixelRatio);
+        pollen.resize(width, pixelRatio);
+        const shadow = sunlight.shadow;
+        if (shadow.mapSize.x !== shadowSize) {
+          shadow.dispose();
+          shadow.map = null;
+          shadow.mapSize.set(shadowSize, shadowSize);
+          shadow.radius = shadowRadius;
+        }
+      }
       const aspect = width / height;
       // Leave some breathing room around the canopy and keep every view in frame.
       const twigBounds = study === 'twig' && twigStudy ? new THREE.Box3().setFromObject(twigStudy.group) : undefined;
@@ -297,14 +321,14 @@ export function createGardenScene(host: HTMLElement, {
       dark = explicit === 'dark' || (!explicit && systemDark.matches);
       // Reuse the same shadow map and light directions. At night a cool sky
       // separates the crown from the mist, with less reflected light below.
-      renderer.toneMappingExposure = dark ? .89 : 1.08;
-      sky.color.setHex(dark ? 0x93caff : 0xe4f3ff);
-      sky.groundColor.setHex(dark ? 0x598f89 : 0x92aa81);
-      sky.intensity = dark ? .85 : 1.04;
-      sunlight.color.setHex(dark ? 0xb7dcff : 0xffefce);
-      sunlight.intensity = dark ? 3.2 : 4.15;
-      rim.color.setHex(dark ? 0x81dcec : 0xc2e6ff);
-      rim.intensity = dark ? 1.24 : .52;
+      renderer.toneMappingExposure = dark ? .92 : 1.06;
+      sky.color.setHex(dark ? 0xacc8f2 : 0xe4f3ff);
+      sky.groundColor.setHex(dark ? 0x637688 : 0x97a77d);
+      sky.intensity = dark ? .92 : 1.04;
+      sunlight.color.setHex(dark ? 0xdde8ff : 0xffedcd);
+      sunlight.intensity = dark ? 3.28 : 4.08;
+      rim.color.setHex(dark ? 0x9dc9ff : 0xc2e6ff);
+      rim.intensity = dark ? 1.34 : .6;
       groundMaterial.color.setHex(dark ? 0x08151c : 0x314d40);
       groundMaterial.opacity = dark ? .32 : .11;
       tree.setDark(dark);
@@ -314,10 +338,11 @@ export function createGardenScene(host: HTMLElement, {
       // Initial resize sets the projection and draws the first correctly sized frame.
       if (!initializing) sync();
     });
-    const resizeObserver = new ResizeObserver(resize);
+    const resizeObserver = new ResizeObserver(() => resize());
     cleanups.push(() => resizeObserver.disconnect());
     resizeObserver.observe(host);
     const visibilityObserver = new IntersectionObserver(([entry]) => {
+      if (visible === entry.isIntersecting) return;
       visible = entry.isIntersecting;
       sync();
     });
@@ -352,19 +377,18 @@ export function createGardenScene(host: HTMLElement, {
         if (!motionAllowed() || document.hidden || !visible || study !== 'tree') return;
         // Let the first shower start growth; later input must not cut it short.
         if (growth && growth.clock.seconds > 0) return;
-        if (!growth && dropTargets !== tree.wateringTargets) replaceDrops(tree.wateringTargets);
-        watering.start();
-        onShowerChange?.(true);
+        if (!growth && dropTargets !== tree.wateringTargets) setDropTargets(tree.wateringTargets, tree);
+        watering.start(waterDrops.lastImpact);
+        onShowerChange?.(watering.falling);
         waterDrops.mesh.rotation.y = motion.rotation;
         waterDrops.update(0);
         tree.setWateringTime(0);
-        sync();
+        // The existing frame loop picks up the shower without redrawing time zero.
+        if (!frame && sized) frame = requestAnimationFrame(tick);
       }),
       setStage: guard((stage: GardenGrowthStage, options: { animate?: boolean; afterWater?: boolean } = {}) => {
-        if (stage === tree.stage) {
-          if (!options.animate && growth) { finishGrowth(); sync(); }
-          return;
-        }
+        // A count synced from another tab must not interrupt same-stage growth.
+        if (stage === tree.stage) return;
         finishGrowth();
         const next = createGardenTree(stage);
         next.setDark(dark);
@@ -372,14 +396,15 @@ export function createGardenScene(host: HTMLElement, {
         const duration = growthTransitionSeconds(previous.stage, stage);
         const animate = options.animate && duration > 0
           && study === 'tree' && motionAllowed() && !document.hidden && visible;
+        const targets = animate && options.afterWater ? previous.wateringTargets : next.wateringTargets;
+        stopWatering();
+        setDropTargets(targets, next);
         if (animate) {
-          const delay = options.afterWater
-            ? Math.min(...wateringDrops(previous.wateringTargets).map(drop => drop.delay + drop.duration)) : 0;
+          const delay = options.afterWater ? waterDrops.firstImpact : 0;
           growth = { clock: createGrowthClock(delay, duration), transition: next.growFrom(previous, duration) };
           growth.transition.update(0);
           onGrowthChange?.(true);
         }
-        stopWatering();
         next.group.rotation.y = motion.rotation;
         next.updateMotion(windClock.seconds);
         releaseStudies();
@@ -388,11 +413,10 @@ export function createGardenScene(host: HTMLElement, {
         meadow.group.visible = true;
         flowers.group.visible = true;
         tree = next;
-        replaceDrops(animate && options.afterWater ? previous.wateringTargets : next.wateringTargets);
         scene.add(tree.group);
         previous.group.removeFromParent();
         previous.dispose();
-        resize();
+        resize(true);
       }),
       setView(view) {
         motion.setView(view, motionAllowed());
@@ -439,7 +463,7 @@ export function createGardenScene(host: HTMLElement, {
         flowers.group.visible = mode === 'tree';
         motion.finishView();
         tree.group.rotation.y = motion.rotation;
-        resize();
+        resize(true);
       },
       dispose,
     };

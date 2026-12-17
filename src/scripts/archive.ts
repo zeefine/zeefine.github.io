@@ -1,4 +1,4 @@
-import { matchesSearch } from './archive-search';
+import { archiveMatcher, normalizeSearch } from './archive-search';
 import { createArchiveBookshelf } from './archive-bookshelf';
 import { documentLocale, message } from '../i18n/ui';
 const locale = documentLocale();
@@ -11,7 +11,9 @@ const empty = document.querySelector<HTMLElement>('[data-search-empty]');
 const groups = Array.from(document.querySelectorAll<HTMLElement>('[data-timeline-year]'));
 const entries = groups.map((group) => ({
   group,
-  articles: Array.from(group.querySelectorAll<HTMLElement>('[data-search]')),
+  articles: Array.from(group.querySelectorAll<HTMLElement>('[data-search]'), article => ({
+    article, text: normalizeSearch(article.dataset.search ?? ''), id: article.dataset.articleId ?? '',
+  })),
 }));
 const total = entries.reduce((sum, entry) => sum + entry.articles.length, 0);
 const timeline = document.querySelector<HTMLElement>('#archive-timeline');
@@ -23,10 +25,11 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const bookshelf = bookshelfRoot ? createArchiveBookshelf(bookshelfRoot) : null;
 
 if (form && input && clear && status && empty) {
-  input.value = new URLSearchParams(location.search).get('q') ?? input.value;
+  const params = new URLSearchParams(location.search);
+  input.value = params.get('q') ?? input.value;
   let composing = false;
   let count = total;
-  let view = new URLSearchParams(location.search).get('view') === 'timeline' ? 'timeline' : 'bookshelf';
+  let view = params.get('view') === 'timeline' ? 'timeline' : 'bookshelf';
   const syncView = () => {
     const showBookshelf = view === 'bookshelf' && !reducedMotion.matches;
     if (timeline) timeline.hidden = showBookshelf || count === 0;
@@ -36,22 +39,27 @@ if (form && input && clear && status && empty) {
     viewButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.archiveView === (showBookshelf ? 'bookshelf' : 'timeline'))));
     bookshelf?.setActive(showBookshelf && count > 0);
   };
+  let lastQuery: string | undefined;
   const filter = () => {
+    const query = input.value;
+    if (query === lastQuery) return;
+    lastQuery = query;
+    const matches = archiveMatcher(query);
     count = 0;
     const ids = new Set<string>();
     for (const { group, articles } of entries) {
       let yearCount = 0;
-      for (const article of articles) {
-        const matched = matchesSearch(article.dataset.search ?? '', input.value);
-        article.hidden = !matched;
-        if (matched) { yearCount++; ids.add(article.dataset.articleId ?? ''); }
+      for (const { article, text, id } of articles) {
+        const hidden = !matches(text);
+        if (article.hidden !== hidden) article.hidden = hidden;
+        if (!hidden) { yearCount++; ids.add(id); }
       }
       group.hidden = yearCount === 0;
       count += yearCount;
     }
-    clear.hidden = input.value.length === 0;
+    clear.hidden = query.length === 0;
     empty.hidden = count > 0 || total === 0;
-    status.textContent = input.value.trim()
+    status.textContent = query.trim()
       ? message(locale, 'results', { count, total })
       : message(locale, 'total', { count: total });
     bookshelf?.setItems(ids);

@@ -8,7 +8,7 @@ import { createWateringClock, wateringTargets, wateringDrops, sampleWaterDrop, s
   WATERING_SECONDS, WATER_IMPACT_COUNT, WATER_RESPONSE_SECONDS, WATER_LEAF_RESPONSE } from '../src/lib/garden-watering-motion.ts';
 import { gardenFrame, GARDEN_REFERENCE_FRAME, GARDEN_GROWTH_STAGES } from '../src/lib/garden-growth.ts';
 
-test('water falls monotonically from above, reaches real leaves, and finishes before unlocking', () => {
+test('water falls monotonically from above and unlocks at the last real leaf impact', () => {
   for (const stage of GARDEN_GROWTH_STAGES) {
     const tree = createGardenTree(stage);
     try {
@@ -23,6 +23,21 @@ test('water falls monotonically from above, reaches real leaves, and finishes be
       }
       const drops = wateringDrops(tree.wateringTargets);
       assert.equal(drops.length, WATER_IMPACT_COUNT * 2);
+      const effect = createWaterDrops(tree.wateringTargets);
+      try {
+        const clock = createWateringClock();
+        const lastHit = Math.max(...drops.map(drop => drop.delay + drop.duration));
+        assert.equal(effect.firstImpact, Math.min(...drops.map(drop => drop.delay + drop.duration)));
+        assert.equal(effect.lastImpact, lastHit);
+        clock.start(effect.lastImpact);
+        clock.advance(lastHit - .001);
+        assert.equal(clock.falling, true);
+        clock.advance(.002);
+        assert.equal(clock.falling, false);
+        assert.equal(clock.active, true, 'leaf recoil continues after unlocking');
+        effect.update(clock.seconds);
+        assert.ok(effect.mesh.visible, 'impact and splash are still rendered');
+      } finally { effect.dispose(); }
       for (const drop of drops) {
         assert.ok(drop.startY > Math.max(...tree.wateringTargets.map(point => point[1])));
         assert.equal(sampleWaterDrop(drop, -1).scale, 0);
@@ -76,16 +91,20 @@ test('watering has a finite independent clock, restarts once and never catches u
   const clock = createWateringClock();
   clock.advance(5);
   assert.equal(clock.active, false);
-  clock.start(); clock.advance(.5);
+  clock.start(1.5); clock.advance(.5);
   assert.equal(clock.seconds, .5);
   // Pausing/visibility suspends frame delivery; no wall-clock timestamp is retained.
   clock.advance(0); clock.advance(NaN); clock.advance(-1);
   assert.equal(clock.seconds, .5);
-  clock.start(); assert.equal(clock.seconds, 0);
+  clock.advance(1);
+  assert.equal(clock.falling, false);
+  clock.start(1.4); assert.equal(clock.seconds, 0);
+  assert.equal(clock.falling, true, 'restarting during recoil locks the new shower');
   clock.advance(WATERING_SECONDS);
   assert.equal(clock.active, false);
   assert.equal(clock.seconds, -1);
-  clock.start(); clock.stop(); assert.equal(clock.active, false);
+  clock.start(1.5); clock.stop(); assert.equal(clock.active, false);
+  assert.equal(clock.falling, false);
 });
 
 test('leaf impact and its shadow share separate uniforms without resetting or changing the breeze', () => {
