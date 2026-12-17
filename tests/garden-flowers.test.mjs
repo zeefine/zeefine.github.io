@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Box3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import { createGardenFlowers } from '../src/lib/garden-flowers.ts';
 
 test('five deterministic flower clusters leave the trunk clear and stay below the crown', () => {
   const first = createGardenFlowers(), second = createGardenFlowers();
   try {
     assert.equal(first.group.children.length, 5);
-    assert.equal(first.group.children.reduce((sum, cluster) => sum + cluster.children.length, 0), 26);
     const meshes = [], copies = [];
     first.group.traverse(object => { if (object.isMesh) meshes.push(object); });
     second.group.traverse(object => { if (object.isMesh) copies.push(object); });
+    assert.equal(meshes.length, 15, 'one stem, petal and center batch per cluster');
+    assert.equal(meshes.filter(mesh => mesh.material.transparent).length, 5);
     let vertices = 0;
     first.group.updateMatrixWorld(true);
     meshes.forEach((mesh, index) => {
@@ -24,10 +25,21 @@ test('five deterministic flower clusters leave the trunk clear and stay below th
       assert.ok(bounds.min.x > .45 || bounds.max.x < -.45, 'leave the trunk exposed');
     });
     assert.ok(vertices < 30000, 'small flower patch keeps a bounded geometry budget');
-    const stem = first.group.children[0].children[0].children[0].geometry;
-    const positions = stem.getAttribute('position'), wind = stem.getAttribute('flowerBend');
-    for (let i = 0; i < positions.count; i++) {
-      if (positions.getY(i) <= 0) assert.equal(wind.getX(i), 0, 'stem roots stay fixed');
+    for (const cluster of first.group.children) {
+      const [stem, petals, centers] = cluster.children;
+      const tips = new Map();
+      const wind = stem.geometry.getAttribute('flowerBend');
+      for (let i = 0; i < wind.count; i++) {
+        if (wind.getX(i) === 1) tips.set(wind.getZ(i), wind.getW(i));
+      }
+      for (const mesh of [petals, centers]) {
+        const bend = mesh.geometry.getAttribute('flowerBend');
+        for (let i = 0; i < bend.count; i++) {
+          assert.equal(bend.getX(i), 1);
+          assert.equal(bend.getY(i), 0);
+          assert.equal(bend.getW(i), tips.get(bend.getZ(i)), 'heads follow their own stem');
+        }
+      }
     }
   } finally { first.dispose(); second.dispose(); }
 });
@@ -35,21 +47,26 @@ test('five deterministic flower clusters leave the trunk clear and stay below th
 test('flower heads remain distinct in the front view throughout a breeze', () => {
   const flowers = createGardenFlowers();
   try {
-    flowers.group.updateMatrixWorld();
     const pitch = Math.atan2(3.2, 18);
-    const heads = flowers.group.children.flatMap(cluster => cluster.children.map(plant => {
-      const petals = plant.children[1];
+    const heads = flowers.group.children.flatMap(cluster => {
+      const petals = cluster.children[1];
       const wind = petals.geometry.getAttribute('flowerBend');
-      const geometry = petals.geometry.clone().applyMatrix4(petals.matrixWorld).rotateX(pitch);
-      geometry.computeBoundingBox();
-      const { min, max } = geometry.boundingBox;
+      const geometry = petals.geometry.clone().rotateX(pitch);
+      const positions = geometry.getAttribute('position');
+      const boxes = new Map();
+      for (let i = 0; i < positions.count; i++) {
+        const phase = wind.getZ(i);
+        if (!boxes.has(phase)) boxes.set(phase, { box: new Box3(), amplitude: wind.getW(i) });
+        boxes.get(phase).box.expandByPoint(new Vector3().fromBufferAttribute(positions, i));
+      }
       geometry.dispose();
-      return {
+      return Array.from(boxes, ([phase, { box: { min, max }, amplitude }]) => ({
         x: (min.x + max.x) / 2, y: (min.y + max.y) / 2,
         rx: (max.x - min.x) / 2, ry: (max.y - min.y) / 2,
-        phase: wind.getZ(0), amplitude: wind.getW(0),
-      };
-    }));
+        phase, amplitude,
+      }));
+    });
+    assert.equal(heads.length, 26);
     // Approximate the outline by a projected ellipse, including the shader's depth drift.
     for (let t = 0; t < 8; t += .125) {
       const poses = heads.map(head => {

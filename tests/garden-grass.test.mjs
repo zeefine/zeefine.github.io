@@ -14,9 +14,22 @@ test('flower and clover stems meet the rendered slope without floating or sinkin
       const [hit] = ray.intersectObject(ground);
       assert.ok(hit && hit.point.y >= y && hit.point.y - y < .04, `unplanted stem at ${x}, ${z}`);
     }
+    let roots = 0;
     for (const cluster of flowers.group.children) {
-      for (const plant of cluster.children) checkRoot(...plant.position.toArray());
+      const { position, flowerBend } = cluster.children[0].geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        if (i && flowerBend.getZ(i) === flowerBend.getZ(i - 1)) continue;
+        // Average the five distinct vertices of the first tube ring.
+        const root = new Vector3();
+        for (let j = i; j < i + 5; j++) {
+          root.add(new Vector3().fromBufferAttribute(position, j));
+          assert.ok(flowerBend.getX(j) < .001, 'stem roots stay fixed');
+        }
+        checkRoot(...root.multiplyScalar(.2).toArray());
+        roots++;
+      }
     }
+    assert.equal(roots, 26);
     const { position, grassBend } = meadow.group.getObjectByName('meadow-clover').geometry.attributes;
     for (let i = 0; i < position.count; i++) {
       if (grassBend.getX(i) === 0) checkRoot(position.getX(i), position.getY(i), position.getZ(i));

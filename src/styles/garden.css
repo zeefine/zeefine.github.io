@@ -7,10 +7,10 @@
 }
 .home-shell:has(.garden-heading) {
   @variant garden-night {
-    --sage-light: #183746;
-    --sun-light: #25404d;
-    --mist-light: #214842;
-    background: linear-gradient(#0d1a26, transparent 96%);
+    --sage-light: #1c3349;
+    --sun-light: #253849;
+    --mist-light: #233f47;
+    background: linear-gradient(#0e1929, #14262d 68%, transparent 96%);
     --garden-moon: "";
   }
 }
@@ -39,11 +39,11 @@
 .tree-study-canvas::before {
   mask-image: radial-gradient(ellipse 50% 50%, black 74%, transparent);
   background:
-    radial-gradient(ellipse 29% 23% at 49% 81%, light-dark(#fffcdfb3, #6ea58d42), transparent),
-    radial-gradient(ellipse 36% 57% at 39% 43%, light-dark(#fff7d1c9, #53809e61), transparent),
-    radial-gradient(ellipse 26% 32% at 28% 69%, light-dark(#b4c9a594, #26596659), transparent),
-    radial-gradient(ellipse 30% 38% at 70% 61%, light-dark(#afcab9a8, #1746576e), transparent),
-    radial-gradient(ellipse 42% 21% at 53% 78%, light-dark(#97b49473, #45777569), transparent);
+    radial-gradient(ellipse 35% 22% at 47% 81%, light-dark(#fff7e0cf, #90b9b34d), transparent),
+    radial-gradient(ellipse 36% 55% at 36% 40%, light-dark(#ffedceae, #6485ae66), transparent),
+    radial-gradient(ellipse 26% 32% at 28% 69%, light-dark(#bac7ac80, #304e6859), transparent),
+    radial-gradient(ellipse 30% 38% at 70% 61%, light-dark(#afcab994, #1c40586e), transparent),
+    radial-gradient(ellipse 42% 21% at 53% 78%, light-dark(#97b49473, #40667369), transparent);
 }
 .tree-study-canvas::after {
   /* One static tile. The grain fades long before the edge of the scene. */
@@ -51,14 +51,26 @@
   opacity: .1;
   mask-image: radial-gradient(ellipse 50% 49% at 50% 50%, black 48%, transparent);
 }
-.tree-study-renderer { position: absolute; inset: 0; }
+.tree-study-renderer { position: absolute; inset: 0; container-type: size; }
+/* The ground follows the same height/width fit as gardenFrame. Keep the
+   contact shadow below the grass on narrow screens and short landscapes. */
+.tree-study-renderer::after {
+  content: "";
+  position: absolute; z-index: -1; pointer-events: none;
+  left: 50%; top: calc(50% + min(46cqh, 36.8cqw));
+  width: min(128%, 182cqh); height: min(11cqh, 8.8cqw);
+  transform: translate(-50%, -50%);
+  background:
+    radial-gradient(ellipse 43% 38%, light-dark(#3e53374d, #050f19a8), transparent),
+    radial-gradient(ellipse 50% 50%, light-dark(#75856129, #09182366), transparent);
+}
 /* Keep the moon behind the transparent canvas and clear of the mature crown. */
 .tree-study-renderer::before {
   content: var(--garden-moon, none);
   position: absolute;
   z-index: -1;
   pointer-events: none;
-  left: 23%;
+  left: 20%;
   top: max(24%, 100px);
   width: clamp(34px, min(4.4vw, 7svh), 68px);
   aspect-ratio: 1;
@@ -107,6 +119,7 @@
 }
 .garden-retry:hover { background: var(--accent-hover); }
 .tree-study[data-status='loading'] canvas,
+.tree-study[data-status='loading'] .tree-study-renderer::after,
 .tree-study[data-status='loading'] .garden-actions { opacity: 0; }
 .garden-loader[aria-hidden='true'] { opacity: 0; pointer-events: none; visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) {
@@ -132,7 +145,7 @@
   /* A paused page must still reveal the tree and its controls. */
   .home-shell:not(:has([data-motion-icon="play"]:not([hidden]))) .tree-study[data-status='ready'] {
     & .garden-loader { transition: opacity 160ms ease-out, visibility 0s 160ms; }
-    & canvas, & .garden-actions { transition: opacity 420ms ease-out; }
+    & canvas, & .tree-study-renderer::after, & .garden-actions { transition: opacity 420ms ease-out; }
     /* Three may insert the canvas in the same paint as the ready state. */
     @starting-style { & canvas { opacity: 0; } }
   }
