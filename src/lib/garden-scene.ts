@@ -7,7 +7,7 @@ import { createGardenMotion, createGardenWindClock } from './garden-motion';
 import { createGardenFrameGate, gardenResolution } from './garden-rendering';
 import { gardenFrame, GARDEN_REFERENCE_FRAME, type GardenGrowthStage } from './garden-growth';
 import { createWaterDrops } from './garden-water-drops';
-import { createWateringClock, wateringDrops } from './garden-watering-motion';
+import { createWateringClock } from './garden-watering-motion';
 import { createGrowthClock, growthTransitionSeconds } from './garden-growth-transition';
 
 export type GardenStudy = 'tree' | 'leaf' | 'twig';
@@ -111,19 +111,22 @@ export function createGardenScene(host: HTMLElement, {
       growth = undefined;
       onGrowthChange?.(false);
     }
-    function replaceDrops(targets: typeof dropTargets) {
-      waterDrops.dispose();
-      dropTargets = targets;
-      waterDrops = createWaterDrops(targets);
-      scene.add(waterDrops.mesh);
-      tree.setWateringTargets(targets);
+    function setDropTargets(targets: typeof dropTargets, canopy: typeof tree) {
+      if (dropTargets !== targets) {
+        waterDrops.dispose();
+        dropTargets = targets;
+        waterDrops = createWaterDrops(targets);
+        scene.add(waterDrops.mesh);
+      }
+      // A new tree can inherit the previous canopy's shower while it grows.
+      canopy.setWateringTargets(targets);
     }
     function stopWatering() {
       if (!watering.active) return;
+      if (watering.falling) onShowerChange?.(false);
       watering.stop();
       waterDrops.update(-1);
       tree.setWateringTime(-1);
-      onShowerChange?.(false);
     }
     // Keep the mature frame across stages so actual structural growth stays visible.
     const center = new THREE.Vector3(0, GARDEN_REFERENCE_FRAME.centerY, 0);
@@ -184,8 +187,8 @@ export function createGardenScene(host: HTMLElement, {
     let dark = false;
     const motionControl = document.querySelector('.motion-control');
     // Use the shared control's rendered state; it also works when storage is blocked.
-    const manuallyPaused = () => motionControl?.querySelector<HTMLElement>('[data-motion-icon="play"]')?.hidden === false;
-    const motionAllowed = () => !reduced.matches && !manuallyPaused();
+    const playIcon = motionControl?.querySelector<HTMLElement>('[data-motion-icon="play"]');
+    const motionAllowed = () => !reduced.matches && playIcon?.hidden !== false;
     const hasWind = () => study === 'tree' || leafEdges || leafBlades || (twigs && study !== 'leaf');
     const windPlaying = () => hasWind() && !windPaused;
     const shouldAnimate = () => motionAllowed() && (windPlaying() || motion.turning || watering.active || !!growth);
@@ -225,10 +228,11 @@ export function createGardenScene(host: HTMLElement, {
           }
         }
         if (watering.active) {
+          const falling = watering.falling;
           watering.advance(Math.min(delta, .1));
           waterDrops.update(watering.seconds);
           tree.setWateringTime(watering.seconds);
-          if (!watering.active) onShowerChange?.(false);
+          if (falling && !watering.falling) onShowerChange?.(false);
         }
         if (windPlaying()) {
           tree.updateMotion(windClock.tick(now));
@@ -373,19 +377,18 @@ export function createGardenScene(host: HTMLElement, {
         if (!motionAllowed() || document.hidden || !visible || study !== 'tree') return;
         // Let the first shower start growth; later input must not cut it short.
         if (growth && growth.clock.seconds > 0) return;
-        if (!growth && dropTargets !== tree.wateringTargets) replaceDrops(tree.wateringTargets);
-        watering.start();
-        onShowerChange?.(true);
+        if (!growth && dropTargets !== tree.wateringTargets) setDropTargets(tree.wateringTargets, tree);
+        watering.start(waterDrops.lastImpact);
+        onShowerChange?.(watering.falling);
         waterDrops.mesh.rotation.y = motion.rotation;
         waterDrops.update(0);
         tree.setWateringTime(0);
-        sync();
+        // The existing frame loop picks up the shower without redrawing time zero.
+        if (!frame && sized) frame = requestAnimationFrame(tick);
       }),
       setStage: guard((stage: GardenGrowthStage, options: { animate?: boolean; afterWater?: boolean } = {}) => {
-        if (stage === tree.stage) {
-          if (!options.animate && growth) { finishGrowth(); sync(); }
-          return;
-        }
+        // A count synced from another tab must not interrupt same-stage growth.
+        if (stage === tree.stage) return;
         finishGrowth();
         const next = createGardenTree(stage);
         next.setDark(dark);
@@ -393,14 +396,15 @@ export function createGardenScene(host: HTMLElement, {
         const duration = growthTransitionSeconds(previous.stage, stage);
         const animate = options.animate && duration > 0
           && study === 'tree' && motionAllowed() && !document.hidden && visible;
+        const targets = animate && options.afterWater ? previous.wateringTargets : next.wateringTargets;
+        stopWatering();
+        setDropTargets(targets, next);
         if (animate) {
-          const delay = options.afterWater
-            ? Math.min(...wateringDrops(previous.wateringTargets).map(drop => drop.delay + drop.duration)) : 0;
+          const delay = options.afterWater ? waterDrops.firstImpact : 0;
           growth = { clock: createGrowthClock(delay, duration), transition: next.growFrom(previous, duration) };
           growth.transition.update(0);
           onGrowthChange?.(true);
         }
-        stopWatering();
         next.group.rotation.y = motion.rotation;
         next.updateMotion(windClock.seconds);
         releaseStudies();
@@ -409,7 +413,6 @@ export function createGardenScene(host: HTMLElement, {
         meadow.group.visible = true;
         flowers.group.visible = true;
         tree = next;
-        replaceDrops(animate && options.afterWater ? previous.wateringTargets : next.wateringTargets);
         scene.add(tree.group);
         previous.group.removeFromParent();
         previous.dispose();

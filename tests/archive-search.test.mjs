@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesSearch } from '../src/scripts/archive-search.ts';
+import { archiveMatcher, matchesSearch, normalizeSearch } from '../src/scripts/archive-search.ts';
+
+test('successive queries reuse the same indexed articles without sharing filters', () => {
+  const articles = ['ＡＩ 实践', '关于 AI 与创造', '旅行记录'].map(normalizeSearch);
+  assert.deepEqual(articles.filter(archiveMatcher('创造 ａｉ')), [articles[1]]);
+  assert.deepEqual(articles.filter(archiveMatcher('AI')), articles.slice(0, 2));
+  assert.deepEqual(articles.filter(archiveMatcher('')), articles);
+});
 
 test('empty and whitespace queries include every article', () => {
   assert.equal(matchesSearch('从这里开始', ''), true);

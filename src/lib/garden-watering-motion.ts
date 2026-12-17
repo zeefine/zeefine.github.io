@@ -79,10 +79,13 @@ export function sampleSplash(drop: WaterDrop, seconds: number, side: number) {
 
 export function createWateringClock() {
   let seconds = -1;
+  let lastImpact = 0;
   return {
     get seconds() { return seconds; },
     get active() { return seconds >= 0; },
-    start() { seconds = 0; },
+    // Only the falling drops lock the button. Splashes and leaf recoil can finish later.
+    get falling() { return seconds >= 0 && seconds < lastImpact; },
+    start(impactSeconds: number) { lastImpact = impactSeconds; seconds = 0; },
     stop() { seconds = -1; },
     advance(delta: number) {
       if (seconds < 0 || !Number.isFinite(delta) || delta <= 0) return;

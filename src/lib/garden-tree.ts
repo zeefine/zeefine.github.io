@@ -479,7 +479,7 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
   group.add(wood, leaves);
   const motionAttributes = ['leafEdgeVariation', 'leafBladeVariation', 'twigBend', 'twigShape', 'branchBend', 'branchShape', 'windPhase'];
   // Capture the canonical arrays before view-dependent sorting ever reorders them.
-  const originalMotion = motionAttributes.map(name => leaves.geometry.getAttribute(name).array.slice());
+  const originalMotion = Object.fromEntries(motionAttributes.map(name => [name, leaves.geometry.getAttribute(name).array.slice()]));
   const sorter = createLeafSorter(leaves, motionAttributes);
   const branchIds = new Map(branches.map((branch, id) => [branch, id]));
   const growthModel: GrowthModel = {
@@ -489,9 +489,9 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
       origin: branch.curve.getPoint(0), visible: branch.visible, depth: branch.depth, range: branch.range,
     })),
     attachments: leafAttachments.map(({ id, owner }) => ({ id, branch: branchIds.get(owner)! })),
-    leafMatrices: new Float32Array(leafTransforms.flatMap(matrix => matrix.elements)),
-    leafColors: new Float32Array(leafColors.flatMap(color => color.toArray())),
-    leafMotion: Object.fromEntries(motionAttributes.map((name, index) => [name, originalMotion[index]!])),
+    leafMatrices: new Float32Array(leaves.instanceMatrix.array),
+    leafColors: new Float32Array(leaves.instanceColor!.array),
+    leafMotion: originalMotion,
   };
 
   return {
@@ -515,9 +515,10 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
     setWateringTargets: leafMotion.setWateringTargets,
     createLeafStudy: () => {
       const geometry = leaves.geometry.clone();
-      geometry.setAttribute('leafEdgeVariation', new THREE.InstancedBufferAttribute(new Float32Array(edgeVariations.slice(0, 4)), 4));
-      geometry.setAttribute('leafBladeVariation', new THREE.InstancedBufferAttribute(new Float32Array(bladeVariations.slice(0, 2)), 2));
-      geometry.setAttribute('windPhase', new THREE.InstancedBufferAttribute(new Float32Array(windPhases.slice(0, 2)), 2));
+      for (const name of ['leafEdgeVariation', 'leafBladeVariation', 'windPhase']) {
+        const width = geometry.getAttribute(name).itemSize;
+        geometry.setAttribute(name, new THREE.InstancedBufferAttribute(originalMotion[name]!.slice(0, width), width));
+      }
       // Isolated leaf inspection has no parent twig and must not inherit its motion.
       geometry.setAttribute('twigBend', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
       geometry.setAttribute('twigShape', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
@@ -526,7 +527,7 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
       const mesh = new THREE.InstancedMesh(geometry, leafMaterial, 1);
       // A slight oblique angle reveals leaf flex without amplifying the deformation.
       mesh.setMatrixAt(0, new THREE.Matrix4().makeRotationY(.7));
-      mesh.setColorAt(0, leafColors[0]!);
+      mesh.setColorAt(0, new THREE.Color().fromArray(growthModel.leafColors));
       mesh.customDepthMaterial = leafDepthMaterial;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -556,16 +557,17 @@ export function createGardenTree(stage: GardenGrowthStage = 'mature'): {
       branchMesh.customDepthMaterial = woodDepthMaterial;
       const ids = leafTwigs.flatMap((owner, index) => owner === twig ? [index] : []);
       const leafGeometry = leaves.geometry.clone();
-      motionAttributes.forEach((name, i) => {
+      motionAttributes.forEach(name => {
         const width = leaves.geometry.getAttribute(name).itemSize;
-        const data = ids.flatMap(id => Array.from(originalMotion[i]!.slice(id * width, (id + 1) * width)));
+        const data = ids.flatMap(id => Array.from(originalMotion[name]!.subarray(id * width, (id + 1) * width)));
         leafGeometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(data), width));
       });
       const leafMesh = new THREE.InstancedMesh(leafGeometry, leafMaterial, ids.length);
       leafMesh.customDepthMaterial = leafDepthMaterial;
+      const matrix = new THREE.Matrix4(), color = new THREE.Color();
       ids.forEach((id, slot) => {
-        leafMesh.setMatrixAt(slot, leafTransforms[id]!);
-        leafMesh.setColorAt(slot, leafColors[id]!);
+        leafMesh.setMatrixAt(slot, matrix.fromArray(growthModel.leafMatrices, id * 16));
+        leafMesh.setColorAt(slot, color.fromArray(growthModel.leafColors, id * 3));
       });
       leafMesh.computeBoundingSphere();
       leafMesh.computeBoundingBox();

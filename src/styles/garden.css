@@ -185,7 +185,7 @@
   .garden-water-button { transition: background-color 180ms, transform 160ms; }
   .garden-water-button:active:not(:disabled) { transform: translateY(1px); }
   .garden-watering[data-showering='true'] .garden-water-button::before {
-    animation: garden-water-light 1.8s ease-in-out var(--page-motion-play-state, paused);
+    animation: garden-water-light 1.4s ease-in-out var(--page-motion-play-state, paused);
   }
   .garden-watering[data-showering='true'] .garden-water-drop {
     animation: garden-water-drop 850ms ease-in-out var(--page-motion-play-state, paused);

@@ -24,7 +24,7 @@ export type GrowthModel = {
   attachments: Array<{ id: number; branch: number }>;
   leafMatrices: Float32Array;
   leafColors: Float32Array;
-  leafMotion: Record<string, ArrayLike<number>>;
+  leafMotion: Record<string, THREE.TypedArray>;
 };
 
 function ease(seconds: number, start: number, end: number) {
@@ -49,7 +49,7 @@ export function createGrowthClock(delay = 0, duration = SMALL_TO_MEDIUM_SECONDS)
 /** One target mesh grows in place. No per-frame mesh construction or extra GPU attributes. */
 export function createGrowthTransition(from: GrowthModel, to: GrowthModel, duration = SMALL_TO_MEDIUM_SECONDS) {
   const states = to.branches.map((branch, id) => ({
-    branch, old: from.branches[id]!, progress: 0, origin: new THREE.Vector3(),
+    branch, old: from.branches[id]!, progress: -1, changed: true, origin: new THREE.Vector3(),
     // Child origins follow the parent's current shape before their own elongation.
     startOffset: branch.parent < 0 ? new THREE.Vector3() : from.branches[branch.parent]!.visible
       ? from.branches[id]!.origin.clone().sub(from.branches[branch.parent]!.origin) : new THREE.Vector3(),
@@ -57,7 +57,9 @@ export function createGrowthTransition(from: GrowthModel, to: GrowthModel, durat
   }));
   const visible = states.filter(state => state.branch.visible);
   const woodAttributes = Object.entries(to.wood.geometry.attributes).map(([name, attribute]) => {
-    const end = Float32Array.from(attribute.array);
+    // Only positions are converted to branch-local coordinates for interpolation.
+    const final = Float32Array.from(attribute.array);
+    const end = name === 'position' ? final.slice() : final;
     const start = end.slice();
     const oldAttribute = from.wood.geometry.getAttribute(name);
     for (const { branch, old } of visible) {
@@ -87,19 +89,21 @@ export function createGrowthTransition(from: GrowthModel, to: GrowthModel, durat
         }
       }
     }
-    return { name, attribute, start, end, final: Float32Array.from(attribute.array) };
+    return { name, attribute, start, end, final };
   });
   const oldLeaves = new Map(from.attachments.map((leaf, index) => [leaf.id, index]));
   const leafStarts = to.attachments.map(leaf => oldLeaves.get(leaf.id));
   const leafAttributes = Object.entries(to.leafMotion).map(([name, values]) => ({
-    name, attribute: to.leaves.geometry.getAttribute(name), end: Float32Array.from(values),
+    name, attribute: to.leaves.geometry.getAttribute(name), end: values,
     start: from.leafMotion[name]!,
   }));
   const matrix = to.leaves.instanceMatrix;
   const colors = to.leaves.instanceColor!;
+  const { leafMatrices: oldMatrices, leafColors: oldColors } = from;
   let finished = false;
 
   function restoreFinal() {
+    if (finished) return;
     for (const { attribute, final } of woodAttributes) { attribute.array.set(final); attribute.needsUpdate = true; }
     matrix.array.set(to.leafMatrices);
     colors.array.set(to.leafColors);
@@ -118,17 +122,22 @@ export function createGrowthTransition(from: GrowthModel, to: GrowthModel, durat
       for (const state of visible) {
         const depth = state.branch.depth;
         const stagger = state.branch.parent < 0 ? 0 : (state.branch.parent % 7) * .015;
-        state.progress = depth === 0 ? ease(time, 0, .65)
+        const progress = depth === 0 ? ease(time, 0, .65)
           : ease(time, .12 + (depth - 1) * .1 + stagger, 1.24 + depth * .065 + stagger);
-        if (state.branch.parent < 0) state.origin.set(0, 0, 0);
-        else {
-          const parent = states[state.branch.parent]!;
+        // A stationary shoot still moves while its parent is growing.
+        const parent = states[state.branch.parent];
+        state.changed = progress !== state.progress || !!parent?.changed;
+        state.progress = progress;
+        if (parent && state.changed) {
           state.origin.copy(state.startOffset).lerp(state.endOffset, parent.progress).add(parent.origin);
         }
       }
       for (const { name, attribute, start, end } of woodAttributes) {
         const width = attribute.itemSize;
+        let changed = false;
         for (const state of visible) {
+          if (!state.changed) continue;
+          changed = true;
           const range = state.branch.range!;
           const first = range.vertexStart * width, last = first + range.vertexCount * width;
           for (let slot = first; slot < last; slot++) {
@@ -136,7 +145,7 @@ export function createGrowthTransition(from: GrowthModel, to: GrowthModel, durat
               + (name === 'position' ? state.origin.getComponent(slot % width) : 0);
           }
         }
-        attribute.needsUpdate = true;
+        if (changed) attribute.needsUpdate = true;
       }
       for (let index = 0; index < to.attachments.length; index++) {
         const leaf = to.attachments[index]!, oldIndex = leafStarts[index];
@@ -146,7 +155,7 @@ export function createGrowthTransition(from: GrowthModel, to: GrowthModel, durat
         for (let axis = 0; axis < 16; axis++) {
           const slot = index * 16 + axis;
           const end = to.leafMatrices[slot]!;
-          const start = oldIndex === undefined ? end : from.leafMatrices[oldIndex * 16 + axis]!;
+          const start = oldIndex === undefined ? end : oldMatrices[oldIndex * 16 + axis]!;
           if (axis >= 12 && axis <= 14) {
             const component = axis - 12;
             const a = oldIndex === undefined ? 0 : start - state.old.origin.getComponent(component);
@@ -158,7 +167,7 @@ export function createGrowthTransition(from: GrowthModel, to: GrowthModel, durat
         }
         for (let axis = 0; axis < 3; axis++) {
           const end = to.leafColors[index * 3 + axis]!;
-          colors.array[index * 3 + axis] = oldIndex === undefined ? end : THREE.MathUtils.lerp(from.leafColors[oldIndex * 3 + axis]!, end, p);
+          colors.array[index * 3 + axis] = oldIndex === undefined ? end : THREE.MathUtils.lerp(oldColors[oldIndex * 3 + axis]!, end, p);
         }
         for (const { name, attribute, start, end } of leafAttributes) {
           const width = attribute.itemSize;

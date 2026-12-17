@@ -57,7 +57,24 @@ test(`${fromStage} → ${toStage}: growth begins with the existing leaves, opens
     target.sortLeaves(camera);
     const sorted = arrays(target);
     transition.update(3);
+    transition.finish();
     assert.deepEqual(arrays(target), sorted, 'completed growth stops rewriting instance buffers');
+  } finally { source.dispose(); target.dispose(); }
+});
+
+test(`${fromStage} → ${toStage}: settled branches stop uploading while leaves finish opening`, () => {
+  const source = createGardenTree(fromStage), target = createGardenTree(toStage);
+  try {
+    const transition = target.growFrom(source, duration);
+    const { wood, leaves } = target.growthModel;
+    const versions = () => Object.values(wood.geometry.attributes).map(attribute => attribute.version);
+    transition.update(duration * .98);
+    const before = versions(), leafVersion = leaves.instanceMatrix.version;
+    transition.update(duration * .99);
+    assert.deepEqual(versions(), before);
+    assert.ok(leaves.instanceMatrix.version > leafVersion);
+    transition.update(duration * .5);
+    assert.notDeepEqual(versions(), before, 'seeking back to an earlier pose updates branches');
   } finally { source.dispose(); target.dispose(); }
 });
 
