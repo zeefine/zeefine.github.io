@@ -48,6 +48,7 @@ npm run dev
 | 修改导航 | [SiteNav.astro](src/components/SiteNav.astro) | 所有页面共用的“首页 / 文章 / 归档 / 花园”导航、链接及选中状态。 |
 | 修改中英文界面文案 | [ui.ts](src/i18n/ui.ts) | 通用界面文案；花园专属文案还位于 `GardenPage.astro`、`TreeStudy.tsx` 和 `GardenWatering.tsx` 中。 |
 | 调整树下草地 | [garden-grass.ts](src/lib/garden-grass.ts) | 草地范围、草簇密度、草叶配色与独立风动幅度；与树共用 8 秒时钟。 |
+| 调整花园加载画面 | [GardenSprout.tsx](src/components/GardenSprout.tsx)、[水彩原图](src/assets/garden-sprout.webp)、[TreeStudy.tsx](src/components/TreeStudy.tsx) 和 [garden.css](src/styles/garden.css) | 插画分层与动效、等待和重试文案、首帧淡入。 |
 | 调整花园氛围 | [garden.css](src/styles/garden.css) 和 [garden-pollen.ts](src/lib/garden-pollen.ts) | 画布背后的光雾、纸纹与月亮，以及日间花粉和夜间萤光。三维场景的昼夜灯光在 [garden-scene.ts](src/lib/garden-scene.ts) 的 `theme` 中调整。 |
 | 调整浇水效果 | [garden-watering-motion.ts](src/lib/garden-watering-motion.ts)、[garden-water-drops.ts](src/lib/garden-water-drops.ts) 和 [garden-leaf-motion.ts](src/lib/garden-leaf-motion.ts) | 调整水滴轨迹、飞溅、颜色和叶片回弹。按钮和计数动效在 [garden.css](src/styles/garden.css)。 |
 | 调整草间花簇 | [garden-flowers.ts](src/lib/garden-flowers.ts) | 5 簇花的位置、花型组合、材质、花茎高度、朝向和轻摆幅度。 |

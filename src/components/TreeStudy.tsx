@@ -6,6 +6,7 @@ import type { GardenGrowthStage } from '../lib/garden-growth';
 // import { GARDEN_GROWTH_STAGES } from '../lib/garden-growth';
 import { growthStageForWaterings } from '../lib/garden-progress';
 import GardenWatering from './GardenWatering';
+import GardenSprout from './GardenSprout';
 
 const copy = {
   zh: {
@@ -19,6 +20,7 @@ const copy = {
     leafDescription: '放大的单片叶子，叶柄固定，叶片向叶尖逐渐弯曲，两侧叶缘轻微起伏。',
     twigDescription: '放大的一根细枝，随上级小枝轻柔摆动，枝梢弯曲，叶子保持连接。',
     loading: '正在展开枝叶…',
+    downloadError: '花园资源加载失败，请检查网络连接后重试。',
     unavailable: '暂时无法显示 3D 树，请启用 WebGL 后重试。',
     retry: '重新加载',
     views: '观察方向',
@@ -44,6 +46,7 @@ const copy = {
     leafDescription: 'An enlarged leaf with an anchored base, a gently bending blade and flexing edges.',
     twigDescription: 'An enlarged twig following its parent branch, with a gently bending tip and connected leaves.',
     loading: 'Unfolding the branches…',
+    downloadError: 'Could not load the garden. Check your connection and try again.',
     unavailable: 'The 3D tree could not be displayed. Please enable WebGL and try again.',
     retry: 'Try again',
     views: 'Viewing direction',
@@ -65,7 +68,8 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<GardenScene | null>(null);
   const savedStage = useRef<GardenGrowthStage>('growing');
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [status, setStatus] = useState<'loading' | 'ready' | 'downloadError' | 'unavailable'>('loading');
+  const failed = status === 'downloadError' || status === 'unavailable';
   const [attempt, setAttempt] = useState(0);
   const [stage, setStage] = useState<GardenGrowthStage>('growing');
   const [growing, setGrowing] = useState(false);
@@ -107,7 +111,6 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     let cancelled = false;
-    setStatus('loading');
     setStage(savedStage.current);
     setGrowing(false);
     setShowering(false);
@@ -130,15 +133,16 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
         if (!cancelled && debugOpen.current) setWindTime(seconds);
       } : undefined;
       */
-      scene.current = createGardenScene(host.current, () => {
-        if (!cancelled) setStatus('error');
-      }, onWindTime, savedStage.current, active => {
-        if (!cancelled) setGrowing(active);
-      }, active => {
-        if (!cancelled) setShowering(active);
+      scene.current = createGardenScene(host.current, {
+        initialStage: savedStage.current,
+        onWindTime,
+        onReady: () => { if (!cancelled) setStatus('ready'); },
+        onError: () => { if (!cancelled) setStatus('unavailable'); },
+        onGrowthChange: active => { if (!cancelled) setGrowing(active); },
+        onShowerChange: active => { if (!cancelled) setShowering(active); },
       });
-      setStatus('ready');
-    }).catch(() => { if (!cancelled) setStatus('error'); });
+    }, () => { if (!cancelled) setStatus('downloadError'); })
+      .catch(() => { if (!cancelled) setStatus('unavailable'); });
     return () => {
       cancelled = true;
       scene.current?.dispose();
@@ -147,15 +151,25 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
   }, [attempt]);
 
   return (
-    <section className="tree-study" aria-label={description}>
+    <section className="tree-study" data-status={status}>
       <div className="tree-study-canvas">
-        <div ref={host} className="tree-study-renderer" role="img" aria-label={description} hidden={status === 'error'} />
-        {status !== 'ready' && <p className="tree-study-fallback" role="status">
-          {status === 'loading' ? t.loading : t.unavailable}
-        </p>}
+        <div ref={host} className="tree-study-renderer" role="img" aria-label={description}
+          aria-hidden={status !== 'ready'} hidden={failed} />
+        <div className="garden-loader" aria-hidden={status === 'ready'}>
+          <GardenSprout />
+          <p role="status">{failed ? t[status] : t.loading}</p>
+          {failed && <button type="button" className="garden-retry" onClick={() => {
+            // A failed module request may stay cached until the document reloads.
+            if (status === 'downloadError') { window.location.reload(); return; }
+            setStatus('loading');
+            setAttempt(attempt + 1);
+          }}>{t.retry}</button>}
+        </div>
       </div>
-      <GardenWatering locale={locale} ready={status === 'ready'} growing={growing} showering={showering}
-        onProgress={applyProgress} onWater={() => scene.current?.water()} />
+      <div className="garden-actions">
+        <GardenWatering locale={locale} ready={status === 'ready'} growing={growing} showering={showering}
+          onProgress={applyProgress} onWater={() => scene.current?.water()} />
+      </div>
       {/* GARDEN_DEBUG：视角切换与调试面板暂不渲染，保留全部控件以便恢复。
       {status === 'ready' && <div className="tree-study-controls">
         <div className="tree-study-views" role="group" aria-label={t.views}>
@@ -216,9 +230,6 @@ export default function TreeStudy({ locale }: { locale: Locale }) {
         <p className="tree-study-note">{reduced ? t.reduced : study === 'leaf' ? t.studyNote : study === 'twig' ? t.twigNote : t.motionNote}</p>
       </details>}
       */}
-      {status === 'error' && <div className="tree-study-controls">
-        <button type="button" onClick={() => setAttempt(attempt + 1)}>{t.retry}</button>
-      </div>}
     </section>
   );
 }
