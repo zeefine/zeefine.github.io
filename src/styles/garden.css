@@ -71,6 +71,80 @@
   background-blend-mode: normal, screen, normal;
   box-shadow: 0 0 18px #dbf5ff54, 0 0 56px 14px #abd9fc30, 0 0 128px 54px #92cbf71a;
 }
+/* Reserve the button and its single line of text before hydration. */
+.garden-actions { min-height: calc(20px + 46px + 10px + 1.8 * 13px); }
+.garden-loader {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding-inline: 24px; color: light-dark(#555a3b, #e1e8df); text-align: center;
+  isolation: isolate;
+  @variant garden-night { --garden-paper: 0; mix-blend-mode: screen; }
+}
+/* Bleed the warm paper into the garden without a rectangular frame. */
+.garden-loader::before {
+  content: "";
+  position: absolute; inset: 0 -10% -8%; z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse closest-side, #fcf0e3 45%, #fcf0e3c9 70%, transparent);
+  opacity: var(--garden-paper, 1);
+}
+.garden-loader p { margin: 4px 0 0; max-width: 28em; font-size: 16px; line-height: 1.7; letter-spacing: .04em; }
+.garden-sprout {
+  width: min(92vw, 50svh, 440px); height: auto; flex: none;
+  overflow: hidden; background-color: #fcf0e3;
+  mask-image: radial-gradient(ellipse 50% 50%, black 72%, transparent);
+  @variant garden-night {
+    /* Turn paper into shadows and pigment into moonlit colour. */
+    filter: invert(1) hue-rotate(180deg) saturate(.58) brightness(2.15) contrast(1.32);
+  }
+}
+.tree-study:is([data-status='unavailable'], [data-status='downloadError']) .garden-sprout {
+  width: min(76vw, 36svh, 260px);
+}
+.garden-retry {
+  margin-top: 16px; min-height: 44px; padding-inline: 22px; border-radius: 999px;
+  font-size: 14px; background: var(--accent); color: var(--on-accent);
+}
+.garden-retry:hover { background: var(--accent-hover); }
+.tree-study[data-status='loading'] canvas,
+.tree-study[data-status='loading'] .garden-actions { opacity: 0; }
+.garden-loader[aria-hidden='true'] { opacity: 0; pointer-events: none; visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .garden-sprout {
+    --sprout-motion: 3.6s ease-in-out infinite var(--page-motion-play-state, paused);
+  }
+  .sprout-left {
+    transform-origin: 805px 410px;
+    animation: sprout-unfold var(--sprout-motion);
+  }
+  .sprout-right {
+    transform-origin: 810px 402px;
+    animation: sprout-unfold var(--sprout-motion) -450ms;
+    --sprout-angle: -5deg;
+  }
+  .sprout-petal {
+    transform-origin: 1060px 456px;
+    animation: sprout-drift var(--sprout-motion);
+  }
+  .tree-study:not([data-status='loading']) .garden-sprout path {
+    animation-play-state: paused;
+  }
+  /* A paused page must still reveal the tree and its controls. */
+  .home-shell:not(:has([data-motion-icon="play"]:not([hidden]))) .tree-study[data-status='ready'] {
+    & .garden-loader { transition: opacity 160ms ease-out, visibility 0s 160ms; }
+    & canvas, & .garden-actions { transition: opacity 420ms ease-out; }
+    /* Three may insert the canvas in the same paint as the ready state. */
+    @starting-style { & canvas { opacity: 0; } }
+  }
+}
+@keyframes sprout-unfold {
+  0%, 100% { transform: rotate(0); opacity: 1; }
+  50% { transform: rotate(var(--sprout-angle, 5deg)); opacity: .8; }
+}
+@keyframes sprout-drift {
+  0%, 100% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  55% { opacity: .52; transform: translate(26px, -22px) rotate(18deg); }
+}
 .garden-watering { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 20px; }
 .garden-water-button {
   position: relative; isolation: isolate; overflow: hidden;
@@ -141,7 +215,6 @@
 .tree-study-scrubber input:disabled { cursor: default; opacity: .45; }
 .tree-study-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tree-study-note { margin: 16px 0 0; color: var(--muted); text-align: center; font-size: 13px; line-height: 1.8; }
-.tree-study-fallback { display: flex; align-items: center; justify-content: center; min-height: 100%; margin: 0; padding: 24px; color: var(--muted); text-align: center; font-size: 15px; line-height: 1.8; }
 @media (min-width: 1024px) and (scripting: enabled) {
   /* The upper left of the scene stays clear even with a mature canopy. */
   .garden-heading { position: absolute; z-index: 1; padding-block: clamp(36px, 6svh, 64px) 0; }

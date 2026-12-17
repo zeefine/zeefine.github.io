@@ -26,10 +26,19 @@ export interface GardenScene {
   dispose: () => void;
 }
 
+interface GardenSceneOptions {
+  initialStage: GardenGrowthStage;
+  onReady: () => void;
+  onError: () => void;
+  onWindTime?: (seconds: number) => void;
+  onGrowthChange?: (growing: boolean) => void;
+  onShowerChange?: (active: boolean) => void;
+}
+
 /** A self-contained renderer, loaded only when the tree enters the viewport. */
-export function createGardenScene(host: HTMLElement, onError: () => void, onWindTime?: (seconds: number) => void,
-  initialStage: GardenGrowthStage = 'growing', onGrowthChange?: (growing: boolean) => void,
-  onShowerChange?: (active: boolean) => void): GardenScene {
+export function createGardenScene(host: HTMLElement, {
+  initialStage, onReady, onError, onWindTime, onGrowthChange, onShowerChange,
+}: GardenSceneOptions): GardenScene {
   let disposed = false;
   let initializing = true;
   let frame = 0;
@@ -181,11 +190,17 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
     const windPlaying = () => hasWind() && !windPaused;
     const shouldAnimate = () => motionAllowed() && (windPlaying() || motion.turning || watering.active || !!growth);
 
+    let sized = false;
+    let firstFrame = true;
     function render() {
       if (disposed) return;
       if (study === 'tree') tree.sortLeaves(camera);
       if (study === 'twig') twigStudy?.sortLeaves(camera);
       renderer.render(scene, camera);
+      if (firstFrame && !disposed) {
+        firstFrame = false;
+        onReady();
+      }
     }
     const tick: FrameRequestCallback = guard((now: number) => {
       frame = 0;
@@ -247,7 +262,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
         motion.finishView();
         tree.group.rotation.y = motion.rotation;
       }
-      if (!document.hidden && visible) {
+      if (sized && !document.hidden && visible) {
         render();
         if (!disposed && shouldAnimate()) frame = requestAnimationFrame(tick);
       }
@@ -274,6 +289,7 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
       camera.top = halfHeight;
       camera.bottom = -halfHeight;
       camera.updateProjectionMatrix();
+      sized = true;
       sync();
     });
     const theme = guard(() => {
@@ -295,7 +311,8 @@ export function createGardenScene(host: HTMLElement, onError: () => void, onWind
       meadow.setDark(dark);
       flowers.setDark(dark);
       pollen.setDark(dark);
-      sync();
+      // Initial resize sets the projection and draws the first correctly sized frame.
+      if (!initializing) sync();
     });
     const resizeObserver = new ResizeObserver(resize);
     cleanups.push(() => resizeObserver.disconnect());
